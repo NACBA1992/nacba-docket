@@ -150,6 +150,11 @@ description, date and note; speakers on a program and their confirmation status;
 and the persistent speaker record (firm, email, phone, name pronunciation, and
 where the headshot and bio are filed).
 
+**A program has a length.** Minutes, 90 unless someone sets it, and any value
+is allowed. The invitation email, the speaker packet, the agreement, the run
+sheet and the cards all read the start and end time from it, so a 240-minute
+workshop says four hours everywhere rather than 12:00–1:30.
+
 **Moving a date is safe.** Tasks store *offsets*, not dates. Due dates are computed
 from the program's event date, so changing it shifts the whole docket and every
 completed checkbox stays completed.

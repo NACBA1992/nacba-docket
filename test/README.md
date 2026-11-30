@@ -1,4 +1,11 @@
-# Smoke test
+# Tests
+
+    node test/all.js
+
+Runs every file below and names the ones that fail. Each file also runs on
+its own.
+
+## Smoke test
 
     node test/smoke.js
 
@@ -175,3 +182,42 @@ to every upcoming program.
 
 The fixture uses invented addresses (`coord@example.org`). This repo is
 public — no real person's email belongs in a committed fixture.
+
+## Added for the Phase 1–3 build (November 2026)
+
+The files below share `test/lib/harness.js` rather than each carrying a copy
+of the stubs. Two things about it are deliberate. Its Supabase stub
+**records** every call — table, method, payload, filters — so a test asserts
+on what would have been written, not only on what was drawn. And
+`querySelectorAll("[data-x]")` returns one element per `data-x` attribute that
+is really in the rendered HTML, with that tag's real attributes, so a click
+handler with no markup behind it has nothing to fire on.
+
+    node test/migrations.js
+
+Applies every migration in `supabase/migrations` to an empty Postgres, in
+order, then this build's migration a second time to prove it is safe to
+re-run, then asserts on what the database really does: triggers,
+token-checked functions, and row level security as the anonymous and
+signed-in roles see it. `test/supabase-shim.sql` stands in for the bits of
+Supabase a plain Postgres lacks (the two roles, `auth.jwt()`, pgcrypto) —
+it is never applied to the real project.
+
+It needs a server: set `PGTEST_HOST` and `PGTEST_PORT`, or have `psql`
+reach one on the default socket. With neither it skips. The three
+`verify_*` migrations check the private 2026 seed, so on an empty database
+they complain by design; their complaint is ignored and every other file
+must apply.
+
+    node test/length.js
+    node test/packet.js
+    node test/agreement.js
+
+1.1, program length. The plan's own test — a 240-minute program says 4 hours
+in its invitation — is run against the real `emailParts`, plain text and
+pasted HTML. The fixtures are 240 and 45 minutes on purpose: the old
+hard-coded "12:00–1:30" is correct for 90 minutes, so a 90-minute fixture
+cannot tell whether the literal is still there. The insert and update
+payloads are asserted, because a form field that renders but never reaches
+the database looks identical on screen. `packet.js` and `agreement.js` cover
+the speaker's two pages and grow with later items.

@@ -1,0 +1,108 @@
+-- ============================================================
+--  NACBA Speaker Docket — the Phase 1 to 3 build (November 2026)
+--  Safe to re-run. Apply with `supabase db push`, BEFORE the matching
+--  code is merged to main.
+--
+--  One file for the whole build, in sections numbered after the items in
+--  the build plan (1.1, 1.3, 1.7 ...). Every statement is idempotent:
+--  `if not exists`, `create or replace`, `drop ... if exists` before a
+--  create. Every new table has row level security on, and anonymous
+--  visitors get no table access at all — their only reach is the
+--  token-checked security definer functions, as before.
+--
+--  Nothing in here rewrites an existing row. Where the build needs to
+--  change existing data (merging duplicate speakers, importing old
+--  headshots and bios) it is a function a person runs later from the app,
+--  after a preview — never something this file does on its own.
+-- ============================================================
+
+
+-- ============================================================
+--  1.1  How long a program runs
+--  programs already carries start_time and end_time from the first
+--  schema, but nothing ever read them and every screen said 12:00–1:30.
+--  The length is now a number of minutes on the program; any positive
+--  value is allowed and 90 is the default, so every existing program
+--  reads exactly as it did.
+-- ============================================================
+
+alter table programs add column if not exists duration_minutes int not null default 90;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'programs_duration_positive') then
+    alter table programs add constraint programs_duration_positive check (duration_minutes > 0);
+  end if;
+end $$;
+
+comment on column programs.duration_minutes is
+  'How long the program runs, in minutes. 90 unless set. The invitation, '
+  'the packet and the agreement all read their times from this and start_time.';
+
+
+-- ------------------------------------------------------------
+--  speaker_packet — the speaker's whole view of the system.
+--  This is the 20260815000500_name_audio version with additions, each
+--  marked "added in this build". Everything it returned before it still
+--  returns, in the same shape.
+-- ------------------------------------------------------------
+create or replace function public.speaker_packet(tok text)
+returns jsonb
+language plpgsql security definer volatile set search_path = public
+as $$
+declare link speaker_links%rowtype; out jsonb;
+begin
+  if tok is null or length(tok) < 16 then return null; end if;
+  select * into link from speaker_links where token = tok and revoked = false;
+  if not found then return null; end if;
+
+  if not public.is_allowed() then
+    update speaker_links
+       set open_count = open_count + 1, last_opened_at = now(),
+           first_opened_at = coalesce(first_opened_at, now())
+     where id = link.id;
+  end if;
+
+  select jsonb_build_object(
+    'speaker', jsonb_build_object(
+      'full_name', s.full_name, 'preferred_title', s.preferred_title,
+      'firm', s.firm, 'address', s.address, 'email', s.email,
+      'phone', s.phone, 'pronunciation', s.pronunciation,
+      'has_name_audio', (s.name_audio is not null)),
+    'program', jsonb_build_object(
+      'title', p.title, 'description', p.description,
+      'event_date', p.event_date, 'kind', p.kind,
+      -- added in this build (1.1)
+      'start_time', to_char(p.start_time, 'HH24:MI'),
+      'duration_minutes', p.duration_minutes),
+    'topic', ps.topic, 'confirmation', ps.confirmation,
+    'co_speakers', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'full_name', s2.full_name, 'preferred_title', s2.preferred_title,
+               'firm', s2.firm, 'email', s2.email, 'phone', s2.phone,
+               'topic', ps2.topic, 'confirmed', (ps2.confirmation = 'confirmed'))
+             order by ps2.sort_order)
+        from program_speakers ps2 join speakers s2 on s2.id = ps2.speaker_id
+       where ps2.program_id = p.id and ps2.id <> ps.id), '[]'::jsonb),
+    'deliverables', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'item', d.item, 'received', d.received, 'received_on', d.received_on)
+             order by d.item)
+        from deliverables d where d.program_speaker_id = ps.id), '[]'::jsonb),
+    'uploads', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', u.id, 'kind', u.kind, 'filename', u.filename,
+               'size_bytes', u.size_bytes, 'uploaded_at', u.uploaded_at)
+             order by u.uploaded_at desc)
+        from speaker_uploads u where u.program_speaker_id = ps.id), '[]'::jsonb)
+  ) into out
+  from program_speakers ps
+  join speakers s on s.id = ps.speaker_id
+  join programs  p on p.id = ps.program_id
+  where ps.id = link.program_speaker_id;
+
+  return out;
+end $$;
+
+revoke all on function public.speaker_packet(text) from public;
+grant execute on function public.speaker_packet(text) to anon, authenticated;

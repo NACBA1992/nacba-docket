@@ -157,6 +157,26 @@ const parseISO = i => { const [y,m,d]=i.split("-").map(Number); return new Date(
 const addDays = (dt,n) => new Date(dt.getTime()+n*86400000);
 const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
+/* How long the program runs, and when. Same three functions as index.html:
+   minutes from the program (90 unless set), start time Pacific (12:00 unless
+   set), so a four-hour workshop says four hours here too. */
+const minutesOf = p => { const n = Math.round(Number(p && p.duration_minutes));
+  return n > 0 ? n : 90; };
+const startOf = p => { const m = /^(\d{1,2}):(\d{2})/.exec(String((p && p.start_time) || ""));
+  return m ? Number(m[1])*60 + Number(m[2]) : 12*60; };
+function lengthLabel(min){
+  const h = Math.floor(min/60), m = min % 60;
+  return [h ? h + (h===1 ? " hour" : " hours") : "",
+          m ? m + (m===1 ? " minute" : " minutes") : ""].filter(Boolean).join(" ");
+}
+const clockOf = mins => { mins = ((mins % 1440) + 1440) % 1440;
+  const h = Math.floor(mins/60), m = mins % 60;
+  return { t: (h % 12 || 12) + ":" + String(m).padStart(2,"0"), ap: h < 12 ? "a.m." : "p.m." }; };
+function timeRange(p, shift){
+  const s = startOf(p) + (shift||0)*60, a = clockOf(s), b = clockOf(s + minutesOf(p));
+  return a.ap === b.ap ? a.t+" – "+b.t+" "+b.ap : a.t+" "+a.ap+" – "+b.t+" "+b.ap;
+}
+
 const app = document.getElementById("app");
 const brand = () => '<span class="logo-plate"><img src="assets/nacba-logo.png" ' +
   'alt="National Association of Consumer Bankruptcy Attorneys" width="190" height="33"></span>';
@@ -259,7 +279,8 @@ function render(d) {
 
     '<div class="party"><dl class="kv">' +
       "<dt>Event</dt><dd>" + esc(p.title || "") + "</dd>" +
-      "<dt>Date</dt><dd>" + esc(FMT_FULL.format(ev)) + " · 12:00 – 1:30 p.m. Pacific</dd>" +
+      "<dt>Date</dt><dd>" + esc(FMT_FULL.format(ev)) + " · " + esc(timeRange(p)) + " Pacific</dd>" +
+      "<dt>Length</dt><dd>" + esc(lengthLabel(minutesOf(p))) + "</dd>" +
       "<dt>Format</dt><dd>Live webinar, recorded</dd>" +
       (d.topic ? "<dt>Your topic</dt><dd>" + esc(d.topic) + "</dd>" : "") +
     "</dl></div>" +

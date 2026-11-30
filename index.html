@@ -605,6 +605,37 @@ const monthStart   = d => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(),
 const quarterStart = d => new Date(Date.UTC(d.getUTCFullYear(), Math.floor(d.getUTCMonth()/3)*3, 1));
 const shiftMonths  = (d,n) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth()+n, 1));
 const offLabel = o => o===0 ? "T−0" : (o<0 ? "T−"+Math.abs(o) : "T+"+o);
+
+/* How long a program runs. Stored in minutes on the program, 90 unless
+   someone says otherwise, and any length is allowed. The start time is the
+   program's own (Pacific, 12:00 by default). Everywhere a time used to be
+   typed in as a literal start-to-end now reads from here, so a four-hour workshop says
+   four hours in its invitation and its packet rather than ninety minutes.
+   speaker.html and agreement.html carry the same three functions. */
+const DEFAULT_MINUTES = 90;
+const minutesOf = p => { const n = Math.round(Number(p && p.duration_minutes));
+  return n > 0 ? n : DEFAULT_MINUTES; };
+const startOf = p => { const m = /^(\d{1,2}):(\d{2})/.exec(String((p && p.start_time) || ""));
+  return m ? Number(m[1])*60 + Number(m[2]) : 12*60; };
+function lengthLabel(min){
+  const h = Math.floor(min/60), m = min % 60;
+  return [h ? h + (h===1 ? " hour" : " hours") : "",
+          m ? m + (m===1 ? " minute" : " minutes") : ""].filter(Boolean).join(" ");
+}
+const clockOf = mins => { mins = ((mins % 1440) + 1440) % 1440;
+  const h = Math.floor(mins/60), m = mins % 60;
+  return { t: (h % 12 || 12) + ":" + String(m).padStart(2,"0"), ap: h < 12 ? "a.m." : "p.m." }; };
+/* "12:00 – 4:00 p.m.", or "10:00 a.m. – 2:00 p.m." when it crosses noon.
+   `shift` is hours added to Pacific: 3 for Eastern. */
+function timeRange(p, shift){
+  const s = startOf(p) + (shift||0)*60, a = clockOf(s), b = clockOf(s + minutesOf(p));
+  return a.ap === b.ap ? a.t+" – "+b.t+" "+b.ap : a.t+" "+a.ap+" – "+b.t+" "+b.ap;
+}
+/* The compact form the cards and page headers use: "12:00–4:00 PT". */
+function shortRange(p){
+  const s = startOf(p), a = clockOf(s), b = clockOf(s + minutesOf(p));
+  return (a.ap === b.ap ? a.t+"–"+b.t : a.t+" "+a.ap+"–"+b.t+" "+b.ap) + " PT";
+}
 const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const val = id => (document.getElementById(id)?.value ?? "").trim();
 
@@ -652,7 +683,7 @@ function renderGate(msg, kind) {
 /* ================= data ================= */
 async function loadData() {
   const [pRes, sRes, lRes, uRes, cRes, pcRes, scRes, tRes, iRes, icRes, mRes, ppRes, sgRes,
-         sgcRes, bRes] = await Promise.all([
+         sgcRes, bRes, plRes] = await Promise.all([
     sb.from("programs").select(`id, slug, event_date, title, description, note, kind,
       archived, venue, location, store_url, recording_url,
       program_speakers ( id, topic, confirmation, sort_order,
@@ -687,12 +718,20 @@ async function loadData() {
        Separate rather than folded into the programs select so that a project
        without 20261102000200_bio_builder degrades quietly instead of
        throwing and taking the whole app down. */
-    sb.from("speakers").select("id, headshot_at, headshot_mime, bio, bio_short, bio_updated_at, bio_updated_by, linkedin")
+    sb.from("speakers").select("id, headshot_at, headshot_mime, bio, bio_short, bio_updated_at, bio_updated_by, linkedin"),
+    /* Columns added by 20261130000100_phase_1_3. Asked for separately so a
+       database that has not had that migration yet still opens: every
+       program then simply reads as 90 minutes from 12:00. */
+    sb.from("programs").select("id, start_time, duration_minutes")
   ]);
   if (pRes.error) throw pRes.error;
   programs = (pRes.data||[]).map(p => ({ ...p,
     program_speakers:(p.program_speakers||[]).sort((a,b)=>a.sort_order-b.sort_order),
     tasks:(p.tasks||[]).sort((a,b)=>a.offset_days-b.offset_days||a.seq-b.seq) }));
+  const lengths = {};
+  (plRes && !plRes.error ? (plRes.data||[]) : []).forEach(r => { lengths[r.id] = r; });
+  programs.forEach(p => { const l = lengths[p.id];
+    if (l) { p.start_time = l.start_time; p.duration_minutes = l.duration_minutes; } });
   roster = sRes.data || [];
   // 04 / 05 may not have been run yet — degrade quietly rather than error
   links = {};
@@ -1322,7 +1361,8 @@ function emailParts(p, ps) {
 `Thank you for agreeing to present for NACBA. This message confirms your program and gives you everything you will need.`, ``,
 `YOUR PROGRAM`,
 p.title,
-`${long(ev)} · 12:00 – 1:30 p.m. Pacific (3:00 – 4:30 p.m. Eastern)`,
+`${long(ev)} · ${timeRange(p)} Pacific (${timeRange(p,3)} Eastern)`,
+`The program runs ${lengthLabel(minutesOf(p))}.`,
 `Live webinar on Zoom. You will receive your join link separately, closer to the date.`,
 ...(ps.topic ? [`Your topic on this program: ${ps.topic}`] : []),
 ...(co.length ? [`Presenting with you: ${co.join(", ")}`] : []),
@@ -1374,7 +1414,7 @@ url || `[CREATE THE PACKET LINK FIRST — then copy this email again]`, ``,
   <tr><td style="background:${NAVY};padding:16px 26px;">
     <div style="font-family:${F};font-size:11px;letter-spacing:1.5px;color:${BLUE};text-transform:uppercase;">Education Committee</div>
     <div style="font-family:${F};font-size:19px;color:#FFFFFF;font-weight:bold;padding-top:6px;line-height:1.3;">${e(p.title)}</div>
-    <div style="font-family:${F};font-size:14px;color:${SOFT};padding-top:8px;">${e(long(ev))}<br>12:00 – 1:30 p.m. Pacific &nbsp;·&nbsp; 3:00 – 4:30 p.m. Eastern</div>
+    <div style="font-family:${F};font-size:14px;color:${SOFT};padding-top:8px;">${e(long(ev))}<br>${e(timeRange(p))} Pacific &nbsp;·&nbsp; ${e(timeRange(p,3))} Eastern<br>${e(lengthLabel(minutesOf(p)))}</div>
   </td></tr>
   <tr><td style="padding:22px 26px 6px;font-family:${F};font-size:15px;color:#1A1A1A;line-height:1.6;">
     <p style="margin:0 0 14px;">Dear ${e(salutation)},</p>
@@ -1973,7 +2013,7 @@ function renderRunSheet(){
   return chrome(
     '<button class="back" data-back>← All programs</button>' +
     '<div class="detail-head"><p class="d-date"><span>Run sheet · ' +
-      esc(FMT_FULL.format(ev)) + " · 12:00–1:30 PT · " + esc(when) + "</span>" +
+      esc(FMT_FULL.format(ev)) + " · " + esc(shortRange(p)) + " · " + esc(when) + "</span>" +
       '<button class="mini" data-open="'+p.id+'">Program page</button></p>' +
       "<h2>"+esc(p.title)+"</h2>" +
       '<p class="desc">' + doneN + " of " + items.length + " steps done" +
@@ -2427,7 +2467,7 @@ function card(p){
     (p.archived ? (p.location ? esc(p.location) : "Catalogue")
       : past ? "Complete"
       : ((p.kind && p.kind!=="paid") ? esc(kindLabel(p.kind).split(" (")[0])
-                                     : "12:00–1:30 PT"))+"</span>"+
+                                     : esc(shortRange(p))))+"</span>"+
     (late ? '<span class="late-n">'+late+" overdue</span>"
       : (!past && days<=1 && !p.archived
           ? '<span style="color:var(--accent);font-weight:600">Run sheet ready</span>'
@@ -2444,7 +2484,9 @@ function newProgramForm(){
     '<div class="field"><label class="field-label" for="np-kind">Program type</label>' +
     '<select id="np-kind">' + kindOptions(null).map(k =>
       '<option value="' + k.id + '">' + esc(k.label) + "</option>").join("") +
-    "</select></div></div>" +
+    "</select></div>" +
+    '<div class="field"><label class="field-label" for="np-dur">Length (minutes)</label>' +
+    '<input type="number" id="np-dur" min="1" step="1" value="' + DEFAULT_MINUTES + '"></div></div>' +
     '<div class="field"><label class="field-label" for="np-title">Program title</label>' +
     '<input type="text" id="np-title" placeholder="Working title is fine" required></div>' +
     '<div class="field"><label class="field-label" for="np-desc">Description / objectives</label>' +
@@ -2540,7 +2582,7 @@ function renderDetail(){
 
   const head = view.edit ? editProgramForm(p) :
     '<div class="detail-head"><p class="d-date"><span>'+esc(FMT_FULL.format(d))+
-    " · 12:00–1:30 PT · "+(past?Math.abs(days)+" days ago":(days===0?"Today":days+" days out"))+
+    " · "+esc(shortRange(p))+" ("+esc(lengthLabel(minutesOf(p)))+") · "+(past?Math.abs(days)+" days ago":(days===0?"Today":days+" days out"))+
     ((p.kind && p.kind!=="paid") ? " · "+esc(kindLabel(p.kind)) : "")+
     '</span><button class="mini" data-runsheet="'+p.id+'">Run sheet</button>'+
     '<button class="mini" id="edit-program">Edit program</button></p><h2>'+esc(p.title)+"</h2>"+
@@ -2684,7 +2726,9 @@ function editProgramForm(p){
     '<div class="field"><label class="field-label" for="ep-kind">Program type</label>'+
     '<select id="ep-kind">'+kindOptions(p.kind||"paid").map(k=>'<option value="'+k.id+'"'+
       ((p.kind||"paid")===k.id?" selected":"")+">"+esc(k.label)+"</option>").join("")+
-    "</select></div></div>"+
+    "</select></div>"+
+    '<div class="field"><label class="field-label" for="ep-dur">Length (minutes)</label>'+
+    '<input type="number" id="ep-dur" min="1" step="1" value="'+minutesOf(p)+'"></div></div>'+
     '<p class="sub" style="margin:-.4rem 0 0;font-size:.85rem;color:var(--faint)">'+
     "Changing the type does not rewrite an existing docket — the tasks already "+
     "generated stay as they are.</p>"+
@@ -2821,12 +2865,24 @@ function slugFor(date,title){
   return base+"-"+i;
 }
 
+/* A length has to be a whole, positive number of minutes. Blank means the
+   default; anything else that is not a number is refused rather than
+   quietly turned into 90. */
+function readMinutes(id){
+  const raw = val(id);
+  if (raw === "") return DEFAULT_MINUTES;
+  const n = Number(raw);
+  return (Number.isFinite(n) && n > 0 && Math.round(n) === n) ? n : null;
+}
+
 async function createProgram(){
   const date=val("np-date"), title=val("np-title");
   if (!date || !title) { toast("Date and title are both required", true); return; }
+  const minutes = readMinutes("np-dur");
+  if (minutes === null) { toast("Length is a whole number of minutes, such as 90 or 240", true); return; }
   await mutate(()=>sb.from("programs").insert({
     slug: slugFor(date,title), event_date: date, title,
-    kind: val("np-kind") || "paid",
+    kind: val("np-kind") || "paid", duration_minutes: minutes,
     description: val("np-desc"), note: val("np-note"),
     venue: val("np-venue"), location: val("np-loc"), store_url: val("np-store"),
     archived: !!document.getElementById("np-archived")?.checked
@@ -2839,10 +2895,12 @@ async function createProgram(){
 async function saveProgram(id){
   const date=val("ep-date"), title=val("ep-title");
   if (!date || !title) { toast("Date and title are both required", true); return; }
+  const minutes = readMinutes("ep-dur");
+  if (minutes === null) { toast("Length is a whole number of minutes, such as 90 or 240", true); return; }
   view.edit=false;
   await mutate(async ()=>{
     const a = await sb.from("programs").update({
-      event_date: date, title, kind: val("ep-kind") || "paid",
+      event_date: date, title, kind: val("ep-kind") || "paid", duration_minutes: minutes,
       description: val("ep-desc"), note: val("ep-note"),
       venue: val("ep-venue"), location: val("ep-loc"),
       store_url: val("ep-store"), recording_url: val("ep-rec"),
