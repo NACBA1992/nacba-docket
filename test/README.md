@@ -326,3 +326,13 @@ teammate's task, and a program where they are the coordinator, so "my list"
 has to sort by tier, hold back what is later, leave out the done and the
 teammate's, and add the speakers to chase. The person filter is driven
 through the real `<select>` change.
+
+    node test/scope.js
+
+2.3, per speaker or per program. The same rows are counted both ways by
+flipping a type's scope, so the test proves the setting is a reading of the
+data and not a rewrite of it. One bug it caught before shipping: the save
+was an upsert, and the table's RLS allows update only — Postgres checks the
+INSERT policy even for `ON CONFLICT DO UPDATE`, so every change would have
+been refused. `migrations.js` now pins that the upsert fails and the update
+the app sends succeeds.

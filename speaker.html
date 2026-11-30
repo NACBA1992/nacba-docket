@@ -444,7 +444,11 @@ function render(d) {
     .map(m => ({ ...m, due: addDays(ev, m.off) }))
     .sort((a,b) => a.due - b.due || a.off - b.off)
     .map(m => {
-      const done = m.items.length > 0 && m.items.every(i => recv[i]?.received);
+      /* 2.3: an item that is one per program counts as in when any speaker
+         on the program has sent it — a co-panelist's slide deck covers it. */
+      const has = i => recv[i]?.received || (recv[i]?.scope === "program" && recv[i]?.program_received);
+      const byCo = m.items.length > 0 && m.items.every(has) && !m.items.every(i => recv[i]?.received);
+      const done = m.items.length > 0 && m.items.every(has);
       const sent = !done && m.up && (d.uploads||[]).some(u => u.kind === m.up);
       const overdue = !done && !sent && m.due < today && m.items.length > 0;
       const soon = !done && !overdue && diffDays(today, m.due) <= 7 && m.due >= today;
@@ -454,7 +458,7 @@ function render(d) {
          and the next load of the packet, and a file of a kind that proves
          nothing on its own, such as "something else". */
       const badge = m.items.length
-        ? (done ? '<span class="status st-ok">received</span>'
+        ? (done ? '<span class="status st-ok">' + (byCo ? "received from a co-panelist" : "received") + "</span>"
           : sent ? '<span class="status st-ok">received \u2014 thank you</span>'
                  : '<span class="status st-wait">awaiting</span>')
         : "";
@@ -590,7 +594,8 @@ function render(d) {
 
 
   const late = MILESTONES.some(m =>
-    m.items.length && addDays(ev, m.off) < today && !m.items.every(i => recv[i]?.received));
+    m.items.length && addDays(ev, m.off) < today &&
+    !m.items.every(i => recv[i]?.received || (recv[i]?.scope === "program" && recv[i]?.program_received)));
 
   app.innerHTML =
     "<header>" + brand() +

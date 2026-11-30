@@ -251,6 +251,31 @@ try {
     ok('inherit_assignee (SQL) and inheritedAssignee (JS) still agree on every task', !drift.length, JSON.stringify(drift[0]));
   }
 
+  /* ---------------- 2.3 per speaker or per program ---------------- */
+  console.log('\n2.3 per speaker or per program:');
+  ok('the defaults are seeded: outline and slides once per program',
+     one(`select string_agg(item||'='||scope, ',' order by item) from deliverable_types`)===
+       'agreement=speaker,bio=speaker,headshot=speaker,outline=program,powerpoint=program');
+  q(`insert into speakers (id, full_name) values ('00000000-0000-0000-0000-0000000000b2','Co Panelist');
+     insert into program_speakers (id, program_id, speaker_id) values
+       ('00000000-0000-0000-0000-0000000000c2','00000000-0000-0000-0000-0000000000a1','00000000-0000-0000-0000-0000000000b2');
+     insert into speaker_links (program_speaker_id, token) values
+       ('00000000-0000-0000-0000-0000000000c2','tok_bbbbbbbbbbbbbbbbbbbbbbbb');`);
+  const co=JSON.parse(one(`select speaker_packet('tok_bbbbbbbbbbbbbbbbbbbbbbbb')->'deliverables'`,'anon'));
+  const coOut=co.find(d=>d.item==='outline'), coBio=co.find(d=>d.item==='bio');
+  ok('a co-panelist\'s packet knows the outline is one per program', coOut.scope==='program');
+  ok('and that the program already has it, though they sent nothing', coOut.received===false && coOut.program_received===true);
+  ok('a per-speaker item is still theirs alone', coBio.scope==='speaker' && coBio.program_received===true && coBio.received===false);
+  one(`update deliverable_types set scope='speaker' where item='outline'`,'staff');
+  ok('staff can switch a type, and who did it is stamped',
+     one(`select scope||'|'||updated_by from deliverable_types where item='outline'`)==='speaker|coord@example.org');
+  ok('a stranger cannot', one(`update deliverable_types set scope='program' where item='bio' returning 1`,'stranger')==='');
+  ok('the app sends an update, because an upsert is refused by RLS here',
+     /violates row-level security/.test(one(`insert into deliverable_types (item,scope) values ('bio','program')
+        on conflict (item) do update set scope=excluded.scope`,'staff')));
+  ok('nor can anyone invent a type', /ERROR/.test(one(`insert into deliverable_types (item) values ('cake')`)));
+  one(`update deliverable_types set scope='program' where item='outline'`,'staff');
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

@@ -86,7 +86,14 @@ begin
        where ps2.program_id = p.id and ps2.id <> ps.id), '[]'::jsonb),
     'deliverables', coalesce((
       select jsonb_agg(jsonb_build_object(
-               'item', d.item, 'received', d.received, 'received_on', d.received_on)
+               'item', d.item, 'received', d.received, 'received_on', d.received_on,
+               -- added in this build (2.3): one per program, and whether any
+               -- speaker on the program has already sent it
+               'scope', public.deliverable_scope(d.item),
+               'program_received', exists (
+                  select 1 from deliverables d2
+                    join program_speakers ps2 on ps2.id = d2.program_speaker_id
+                   where ps2.program_id = p.id and d2.item = d.item and d2.received))
              order by d.item)
         from deliverables d where d.program_speaker_id = ps.id), '[]'::jsonb),
     'uploads', coalesce((
@@ -444,3 +451,60 @@ end $$;
 drop trigger if exists trg_program_defaults on programs;
 create trigger trg_program_defaults after insert on programs
   for each row execute function public.apply_role_defaults();
+
+
+-- ============================================================
+--  2.3  Per speaker or per program, set per deliverable type
+--  Every speaker owes their own agreement, biography and headshot. The
+--  webinar outline and the slide deck are one per PROGRAM: complete when
+--  any one speaker sends it. That is the default; staff can change it per
+--  type on the Defaults screen.
+--
+--  Each booking still has its own deliverables row for every type —
+--  nothing about how rows are generated changes — so switching a type
+--  between the two is only a change in how the rows are read, and can be
+--  switched back without losing anything.
+-- ============================================================
+
+create table if not exists deliverable_types (
+  item       text primary key
+             check (item in ('agreement','bio','headshot','outline','powerpoint')),
+  scope      text not null default 'speaker' check (scope in ('speaker','program')),
+  updated_at timestamptz not null default now(),
+  updated_by text not null default ''
+);
+
+comment on table deliverable_types is
+  'speaker = every speaker on a program owes their own | program = one for the whole '
+  'program, complete when any speaker sends it.';
+
+insert into deliverable_types (item, scope) values
+  ('agreement','speaker'), ('bio','speaker'), ('headshot','speaker'),
+  ('outline','program'), ('powerpoint','program')
+on conflict (item) do nothing;
+
+alter table deliverable_types enable row level security;
+drop policy if exists deliverable_types_read  on deliverable_types;
+drop policy if exists deliverable_types_write on deliverable_types;
+create policy deliverable_types_read on deliverable_types
+  for select to authenticated using (public.is_allowed());
+create policy deliverable_types_write on deliverable_types
+  for update to authenticated using (public.is_allowed()) with check (public.is_allowed());
+
+create or replace function public.stamp_deliverable_type()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  new.updated_at := now();
+  new.updated_by := coalesce(nullif(auth.jwt() ->> 'email', ''), '');
+  return new;
+end $$;
+
+drop trigger if exists trg_stamp_deliverable_type on deliverable_types;
+create trigger trg_stamp_deliverable_type before update on deliverable_types
+  for each row execute function public.stamp_deliverable_type();
+
+create or replace function public.deliverable_scope(p_item text)
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce((select scope from deliverable_types where item = p_item),
+                  case when p_item in ('outline','powerpoint') then 'program' else 'speaker' end);
+$$;

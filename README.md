@@ -174,6 +174,18 @@ uploads and packet link; notes are kept from both; the merge is written to the
 change history. It is refused when both are booked on the same program, since
 one of those bookings would have to be deleted — remove it by hand first.
 
+## Per speaker or per program
+
+Every speaker owes their own **agreement**, **biography** and **headshot**.
+The **webinar outline** and the **slide deck** are owed once per program and
+are complete as soon as any one speaker sends them — the program page, the
+dashboard, the calendar and the speaker packet all count them that way, and a
+co-panelist's packet says "received from a co-panelist". Which is which is a
+setting per deliverable type, on **Assignments → Defaults and deliverables**
+(`deliverable_types` in the database). Every booking still has its own row for
+every type, so switching a type only changes how the rows are counted and can
+be switched back without losing anything.
+
 ## Default assignments
 
 **Assignments → Default assignments** holds who a new program gets in each

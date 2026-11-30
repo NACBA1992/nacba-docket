@@ -29,5 +29,13 @@ const outlineRow=H.block(html(),'Written materials — due');
 ok('a file just sent reads as received, not "you sent this"',
    /received/.test(H.slice(html(),'Written materials — due','</span></span>')) && !/you sent this/.test(html()));
 
+console.log('\n2.3 one per program, as the speaker sees it:');
+render(packet({deliverables:[{item:'outline',received:false,scope:'program',program_received:true},
+                             {item:'bio',received:false,scope:'speaker',program_received:true},
+                             {item:'headshot',received:false,scope:'speaker',program_received:false}]}));
+ok('a co-panelist\'s outline covers this speaker too',
+   /received from a co-panelist/.test(H.slice(html(),'Written materials — due','</span></span>')));
+ok('but a co-panelist\'s bio does not', !/received/.test(H.slice(html(),'Biography and headshot','</span></span>')));
+
 module.exports={packet};
 if(require.main===module) H.done();

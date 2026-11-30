@@ -390,6 +390,7 @@
     background:var(--accent-soft);border-radius:3px;font-size:.88rem;
     color:var(--accent);font-weight:600}
   .pk td.ev{position:relative}
+  .pk-scope{display:block;font-weight:400;font-size:.68rem;color:var(--faint)}
   .pk .ev-mark{color:var(--warn);font-weight:700;margin-left:.15rem}
   .empty-note{color:var(--critical);font-style:italic;font-size:.93rem;margin:0 0 .5rem}
   /* statistics, §3.2 — a panel of its own, and a prompt once it is due */
@@ -813,7 +814,7 @@ function renderGate(msg, kind) {
 /* ================= data ================= */
 async function loadData() {
   const [pRes, sRes, lRes, uRes, cRes, pcRes, scRes, tRes, iRes, icRes, mRes, ppRes, sgRes,
-         sgcRes, bRes, plRes, dxRes, vRes, rdRes] = await Promise.all([
+         sgcRes, bRes, plRes, dxRes, vRes, rdRes, dtRes] = await Promise.all([
     sb.from("programs").select(`id, slug, event_date, title, description, note, kind,
       archived, venue, location, store_url, recording_url,
       program_speakers ( id, topic, confirmation, sort_order,
@@ -861,7 +862,8 @@ async function loadData() {
     sb.from("deliverables").select("id, received_via, reviewed, reviewed_by, reviewed_at"),
     /* 1.4 / 3.5: the vendor flag, likewise on its own. */
     sb.from("speakers").select("id, is_vendor, vendor_note"),
-    sb.from("role_defaults").select("id, role, email, effective_from").order("effective_from")
+    sb.from("role_defaults").select("id, role, email, effective_from").order("effective_from"),
+    sb.from("deliverable_types").select("item, scope, updated_by, updated_at")
   ]);
   if (pRes.error) throw pRes.error;
   programs = (pRes.data||[]).map(p => ({ ...p,
@@ -877,6 +879,13 @@ async function loadData() {
     if (dx[d.id]) Object.assign(d, dx[d.id]); })));
   roster = sRes.data || [];
   roleDefaults = rdRes && !rdRes.error ? (rdRes.data || []) : [];
+  /* 2.3: per speaker or per program, as set on the Defaults screen. A type
+     with no row, or a database without the table, keeps the default. */
+  const dt = {};
+  (dtRes && !dtRes.error ? (dtRes.data||[]) : []).forEach(r => { dt[r.item] = r; });
+  delivTypes = DELIV_TYPES_DEFAULT.map(t => ({ ...t,
+    scope: dt[t.item] && ["speaker","program"].includes(dt[t.item].scope) ? dt[t.item].scope : t.scope,
+    updatedBy: dt[t.item] ? dt[t.item].updated_by : "" }));
   const vend = {};
   (vRes && !vRes.error ? (vRes.data||[]) : []).forEach(r => { vend[r.id] = r; });
   roster.forEach(r => { r.is_vendor = !!(vend[r.id] && vend[r.id].is_vendor);
@@ -2734,7 +2743,7 @@ function ideaForm(i){
 function renderAssign(){
   const live = assignable();
   if (!live.length)
-    return chrome('<div class="df-link"><button class="btn" data-defaults="1">Default assignments →</button></div>'+
+    return chrome('<div class="df-link"><button class="btn" data-defaults="1">Defaults and deliverables →</button></div>'+
       '<section class="panel"><p class="panel-head"><span>Assignments</span>'+
       "</p><div class=\"callout-note\">No upcoming programs. This screen covers live "+
       "programs that have not happened yet.</div></section>");
@@ -2761,7 +2770,7 @@ function renderAssign(){
       personOptions(personFor(p.id, r.id), "— nobody —")+
       "</select></td>").join("")+"</tr>").join("");
 
-  return chrome('<div class="df-link"><button class="btn" data-defaults="1">Default assignments →</button></div>'+
+  return chrome('<div class="df-link"><button class="btn" data-defaults="1">Defaults and deliverables →</button></div>'+
     '<section class="panel"><p class="panel-head"><span>Assignments</span>'+
     "<span>"+live.length+" upcoming · "+
     (gaps ? gaps+" still to fill" : "all filled")+"</span></p>"+
@@ -2808,6 +2817,19 @@ function renderDefaults(){
   const gaps = DEFAULT_ROLES.reduce((n, r) => n + upcoming.filter(p =>
     !personFor(p.id, r.id) && defaultFor(r.id, p.event_date)).length, 0);
 
+  /* 2.3: whether each deliverable is owed by every speaker or once per program. */
+  const scopePanel = '<section class="panel" id="scope-panel"><p class="panel-head"><span>Deliverables: per speaker or per program</span>'+
+    "<span>applies to every program</span></p>"+
+    '<p class="sub" style="margin:0 0 .8rem;max-width:66ch;color:var(--muted)">Per speaker: every speaker owes their own. '+
+    "Per program: one for the whole program, complete as soon as any speaker sends it. Changing this only changes "+
+    "how what has arrived is counted; nothing is deleted, so it can be changed back.</p>"+
+    '<div class="dk-scroll"><table class="dk"><thead><tr><th>Deliverable</th><th>Due</th><th>Owed</th></tr></thead><tbody>'+
+    delivTypes.map(t => "<tr><td>"+esc(t.label)+'</td><td class="c-off">'+offLabel(t.offset)+"</td>"+
+      '<td><select class="conf" data-scope="'+t.item+'" aria-label="'+esc(t.label)+' owed per">'+
+      '<option value="speaker"'+(t.scope==="speaker"?" selected":"")+">by every speaker</option>"+
+      '<option value="program"'+(t.scope==="program"?" selected":"")+">once per program</option></select></td></tr>").join("")+
+    "</tbody></table></div></section>";
+
   return chrome('<button class="back" data-assignback>← Assignments</button>'+
     '<section class="panel"><p class="panel-head"><span>Default assignments</span><span>by role, with a start date</span></p>'+
     '<p class="sub" style="margin:0 0 1rem;max-width:66ch;color:var(--muted)">A new program gets whoever '+
@@ -2827,7 +2849,7 @@ function renderDefaults(){
     (gaps ? '<p class="sub" style="margin:0 0 .7rem">'+gaps+(gaps===1?" role":" roles")+" on upcoming programs "+
       "have nobody, where a default would now name someone. Filling them leaves every role that is already set alone.</p>"+
       '<button class="btn" id="df-fill">Fill the gaps from the defaults</button>'
-      : '<p class="sub" style="margin:0">Nothing to fill.</p>')+"</section>");
+      : '<p class="sub" style="margin:0">Nothing to fill.</p>')+"</section>"+scopePanel);
 }
 
 async function addDefault(){
@@ -3392,7 +3414,8 @@ function renderDetail(){
     }).join("");
     pkgPanel='<section class="panel"><p class="panel-head"><span>Speaker package · §2.1</span>'+
       '<span>due T−21</span></p><div class="pk-scroll"><table class="pk"><thead><tr><th class="n">Speaker</th>'+
-      PACKAGE_ITEMS.map(it=>"<th>"+esc(it.label)+"</th>").join("")+
+      PACKAGE_ITEMS.map(it=>"<th>"+esc(it.label)+
+        ((delivTypes.find(t=>t.item===it.id)||{}).scope==="program" ? '<span class="pk-scope">one per program</span>' : "")+"</th>").join("")+
       "</tr></thead><tbody>"+rows+"</tbody></table></div></section>";
   }
 
@@ -3946,6 +3969,14 @@ function wire(){
   on("[data-defaults]","click",()=>{ view={ ...view, name:"season", tab:"defaults" }; render(); window.scrollTo(0,0); });
   on("[data-assignback]","click",()=>{ view={ ...view, name:"season", tab:"assign" }; render(); window.scrollTo(0,0); });
   document.getElementById("df-add")?.addEventListener("click", addDefault);
+  on("[data-scope]","change",el=>{
+    const item = el.getAttribute("data-scope"), scope = el.value === "program" ? "program" : "speaker";
+    /* An update, not an upsert: the five rows are seeded by the migration,
+       and RLS here allows update only — Postgres checks the INSERT policy
+       even for ON CONFLICT DO UPDATE, so an upsert would be refused. */
+    mutate(()=>sb.from("deliverable_types").update({ scope }).eq("item", item),
+      (delivTypes.find(t => t.item === item)||{}).label + (scope === "program" ? " is now once per program" : " is now owed by every speaker"));
+  });
   document.getElementById("df-plan")?.addEventListener("click", setPlanDefaults);
   document.getElementById("df-fill")?.addEventListener("click", fillGaps);
   on("[data-dfset]","change",el=>mutate(()=>sb.from("role_defaults")
