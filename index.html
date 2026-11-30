@@ -722,7 +722,9 @@ const FIELD_NAMES = {
   headshot_at:"headshot", headshot_mime:"headshot format",
   name_audio_at:"name recording", bio:"biography", bio_short:"short biography",
   bio_updated_by:"who wrote the bio", linkedin:"LinkedIn", merged:"merged",
-  duration_minutes:"length (minutes)", is_vendor:"vendor", vendor_note:"vendor note"
+  duration_minutes:"length (minutes)", is_vendor:"vendor", vendor_note:"vendor note",
+  bio_mode:"bio on this program", program_bio:"program bio", program_bio_short:"program short bio",
+  program_bio_at:"program bio saved"
 };
 
 const DAY = 86400000;
@@ -826,7 +828,7 @@ function renderGate(msg, kind) {
 /* ================= data ================= */
 async function loadData() {
   const [pRes, sRes, lRes, uRes, cRes, pcRes, scRes, tRes, iRes, icRes, mRes, ppRes, sgRes,
-         sgcRes, bRes, plRes, dxRes, vRes, rdRes, dtRes] = await Promise.all([
+         sgcRes, bRes, plRes, dxRes, vRes, rdRes, dtRes, pbRes] = await Promise.all([
     sb.from("programs").select(`id, slug, event_date, title, description, note, kind,
       archived, venue, location, store_url, recording_url,
       program_speakers ( id, topic, confirmation, sort_order,
@@ -875,7 +877,8 @@ async function loadData() {
     /* 1.4 / 3.5: the vendor flag, likewise on its own. */
     sb.from("speakers").select("id, is_vendor, vendor_note"),
     sb.from("role_defaults").select("id, role, email, effective_from").order("effective_from"),
-    sb.from("deliverable_types").select("item, scope, updated_by, updated_at")
+    sb.from("deliverable_types").select("item, scope, updated_by, updated_at"),
+    sb.from("program_speakers").select("id, bio_mode, program_bio, program_bio_short, program_bio_at")
   ]);
   if (pRes.error) throw pRes.error;
   programs = (pRes.data||[]).map(p => ({ ...p,
@@ -885,6 +888,10 @@ async function loadData() {
   (plRes && !plRes.error ? (plRes.data||[]) : []).forEach(r => { lengths[r.id] = r; });
   programs.forEach(p => { const l = lengths[p.id];
     if (l) { p.start_time = l.start_time; p.duration_minutes = l.duration_minutes; } });
+  /* 3.2: each booking's bio choice. Absent (older database) means default. */
+  const pb = {};
+  (pbRes && !pbRes.error ? (pbRes.data||[]) : []).forEach(r => { pb[r.id] = r; });
+  programs.forEach(p => p.program_speakers.forEach(ps => { if (pb[ps.id]) Object.assign(ps, pb[ps.id]); }));
   const dx = {};
   (dxRes && !dxRes.error ? (dxRes.data||[]) : []).forEach(r => { dx[r.id] = r; });
   programs.forEach(p => p.program_speakers.forEach(ps => (ps.deliverables||[]).forEach(d => {
@@ -1509,8 +1516,12 @@ async function downloadHeadshot(sid, name){
 
 /* Bio text, for dropping into a promo graphic. Copy is the common case;
    the .txt is there for when several bios are being collected at once. */
-function bioText(sid, which){
-  const b = bios[sid] || {};
+function bioText(sid, which, psId){
+  /* 3.2: on a program whose booking has its own bio, that is the bio. */
+  const ps = psId ? programs.flatMap(p => p.program_speakers).find(x => x.id === psId) : null;
+  const own = ps && ps.bio_mode === "program" && ((ps.program_bio||"").trim() || (ps.program_bio_short||"").trim());
+  const b = own ? { ...(bios[sid] || {}), bio: ps.program_bio, bio_short: ps.program_bio_short,
+                    bio_updated_at: ps.program_bio_at, bio_updated_by: "program" } : (bios[sid] || {});
   if (which === "short") return (b.bio_short||"").trim();
   if (which === "full")  return (b.bio||"").trim();
   const name = (roster.find(r => r.id===sid)||{}).full_name || "";
@@ -1518,21 +1529,22 @@ function bioText(sid, which){
   if (b.linkedin) parts.push(b.linkedin);
   parts.push("", "SHORT BIO ("+words(b.bio_short)+" words)", (b.bio_short||"").trim() || "\u2014",
              "", "FULL BIO ("+words(b.bio)+" words)", (b.bio||"").trim() || "\u2014");
-  if (b.bio_updated_at) parts.push("", "Last saved "+FMT_LOG.format(new Date(b.bio_updated_at))+
+  if (own) parts.push("", "Written for "+(programs.find(p => p.program_speakers.includes(ps))||{}).title);
+  else if (b.bio_updated_at) parts.push("", "Last saved "+FMT_LOG.format(new Date(b.bio_updated_at))+
     " by "+(b.bio_updated_by === "staff" ? "staff" : "the speaker"));
   return parts.join("\n");
 }
 
-async function copyBio(sid, which){
-  const t = bioText(sid, which);
+async function copyBio(sid, which, psId){
+  const t = bioText(sid, which, psId);
   if (!t) { toast("Nothing saved in that field yet", true); return; }
   try { await navigator.clipboard.writeText(t);
     toast((which==="short"?"Short":"Full")+" bio copied \u2014 "+words(t)+" words"); }
   catch (e) { window.prompt("Copy this bio:", t); }
 }
 
-function downloadBio(sid, name){
-  const t = bioText(sid, "both");
+function downloadBio(sid, name, psId){
+  const t = bioText(sid, "both", psId);
   if (!t.trim()) { toast("No bio saved yet", true); return; }
   saveBlob(new Blob([t], { type:"text/plain;charset=utf-8" }), nameSlug(name)+"-bio.txt");
   toast("Bio saved as a text file");
@@ -1982,7 +1994,12 @@ function submissions(ps){
     const dl = (ps.deliverables||[]).find(x => x.item === it.id);
     let at = null, how = "", file = null, text = false;
 
-    if (it.id === "bio") {
+    const ownBio = ps.bio_mode === "program" &&
+      ((ps.program_bio||"").trim() || (ps.program_bio_short||"").trim());
+    if (it.id === "bio" && ownBio) {
+      at = ps.program_bio_at || b.bio_updated_at || null; text = true;
+      how = "written for this program \u00b7 " + words(ps.program_bio_short)+"w short, " + words(ps.program_bio)+"w full";
+    } else if (it.id === "bio") {
       if (bioText || bioShort) {
         at = b.bio_updated_at; text = true;
         how = (b.bio_updated_by === "staff" ? "typed in by staff" : "written by the speaker") +
@@ -3329,10 +3346,10 @@ function submissionsPanel(p){
       if (x.at && x.item === "headshot" && x.text) {
         acts = '<button class="mini" data-dlshot="'+esc(sid)+'" data-name="'+esc(name)+
                '">Download image</button>';
-      } else if (x.at && x.item === "bio" && x.text) {
-        acts = '<button class="mini" data-bio="'+esc(sid)+'" data-which="short">Copy short</button>'+
-               '<button class="mini" data-bio="'+esc(sid)+'" data-which="full">Copy full</button>'+
-               '<button class="mini" data-biotxt="'+esc(sid)+'" data-name="'+esc(name)+
+      } else if ((x.at || x.text) && x.item === "bio" && x.text) {
+        acts = '<button class="mini" data-bio="'+esc(sid)+'" data-which="short" data-ps="'+esc(ps.id)+'">Copy short</button>'+
+               '<button class="mini" data-bio="'+esc(sid)+'" data-which="full" data-ps="'+esc(ps.id)+'">Copy full</button>'+
+               '<button class="mini" data-biotxt="'+esc(sid)+'" data-name="'+esc(name)+'" data-ps="'+esc(ps.id)+
                '">Save .txt</button>';
       } else if (x.file) {
         acts = '<button class="mini" data-dl="'+esc(x.file.id)+'" data-fn="'+esc(x.file.filename)+
@@ -3423,12 +3440,15 @@ function renderDetail(){
         '<button class="mini" data-emailprev="'+ps.id+'">Preview email</button>'
       : '<button class="mini" data-newlink="'+ps.id+'">Create packet link</button>';
     const pf = bios[s.id] || {};
-    const fromProfile = [pf.headshot_at ? "headshot" : "", ((pf.bio||"").trim()||(pf.bio_short||"").trim()) ? "bio" : ""].filter(Boolean);
+    const fromProfile = [pf.headshot_at ? "headshot" : "",
+      (ps.bio_mode !== "program" && ((pf.bio||"").trim()||(pf.bio_short||"").trim())) ? "bio" : ""].filter(Boolean);
     return '<div class="sp-row"><div><div class="sp-name">'+esc(s.full_name)+
       (s.name_audio_at ? ' <button class="mini" data-hear="'+s.id+
         '" title="Hear them say their name">▸ hear</button>' : "")+
       ' <button class="mini" data-speaker="'+esc(s.id)+'">Profile</button></div>'+
-      (fromProfile.length ? '<div class="sp-meta pf-from">'+esc(fromProfile.join(" and "))+" from their profile</div>" : "")+
+      (fromProfile.length ? '<div class="sp-meta pf-from">'+esc(fromProfile.join(" and "))+" from their profile"+
+        (ps.bio_mode==="program" ? " \u00b7 own bio for this program" : "")+"</div>"
+        : (ps.bio_mode==="program" ? '<div class="sp-meta pf-from">own bio for this program</div>' : ""))+
       (meta?'<div class="sp-meta">'+esc(meta)+"</div>":"")+
       (linkMeta?'<div class="sp-meta" style="color:var(--accent)">'+esc(linkMeta)+"</div>":"")+
       "</div>"+
@@ -3661,6 +3681,15 @@ function editSpeakerForm(ps){
     '<input type="text" id="es-bio" value="'+esc(s.bio_location)+'"></div></div>'+
     '<div class="field"><label class="field-label" for="es-topic">Topic on this program</label>'+
     '<input type="text" id="es-topic" value="'+esc(ps.topic)+'"></div>'+
+    (ps.bio_mode === undefined ? "" :
+      '<div class="field"><label class="field-label" for="es-biomode">Biography on this program</label>'+
+      '<select id="es-biomode"><option value="default"'+(ps.bio_mode!=="program"?" selected":"")+">Their default biography</option>"+
+      '<option value="program"'+(ps.bio_mode==="program"?" selected":"")+">One written for this program</option></select></div>"+
+      '<div class="form-row"><div class="field"><label class="field-label" for="es-pbio-short">Short bio, this program only</label>'+
+      '<textarea id="es-pbio-short" style="min-height:3.5rem">'+esc(ps.program_bio_short||"")+"</textarea></div>"+
+      '<div class="field"><label class="field-label" for="es-pbio-full">Full bio, this program only</label>'+
+      '<textarea id="es-pbio-full" style="min-height:3.5rem">'+esc(ps.program_bio||"")+"</textarea></div></div>"+
+      '<p class="sub" style="margin:-.4rem 0 0;font-size:.82rem;color:var(--faint)">The default on their profile is never changed from here.</p>')+
     '<div class="field"><span class="field-label">What they can speak on</span>'+
     catChips("speaker", s.id, spkCats[s.id]||[])+"</div>"+
     '<div class="form-actions"><button class="btn primary" id="es-save" data-sp="'+s.id+
@@ -3782,6 +3811,17 @@ async function saveSpeaker(speakerId, psId){
   const name=val("es-name");
   if (!name) { toast("Name cannot be empty", true); return; }
   const topic=val("es-topic");
+  /* 3.2: the booking's own bio, only where the database has the columns. */
+  const ps = programs.flatMap(p => p.program_speakers).find(x => x.id === psId);
+  const bioPatch = (ps && ps.bio_mode !== undefined) ? {
+    bio_mode: val("es-biomode") === "program" ? "program" : "default",
+    program_bio: (document.getElementById("es-pbio-full")?.value || "").trim(),
+    program_bio_short: (document.getElementById("es-pbio-short")?.value || "").trim() } : {};
+  if (bioPatch.bio_mode === "program" && !bioPatch.program_bio && !bioPatch.program_bio_short) {
+    toast("Write the program's bio, or choose their default", true); return; }
+  if (bioPatch.bio_mode === "program" &&
+      (bioPatch.program_bio !== (ps.program_bio||"") || bioPatch.program_bio_short !== (ps.program_bio_short||"")))
+    bioPatch.program_bio_at = new Date().toISOString();
   view.editSpeaker=null;
   await mutate(async ()=>{
     const a = await sb.from("speakers").update({
@@ -3792,7 +3832,7 @@ async function saveSpeaker(speakerId, psId){
       headshot_location:val("es-head"), bio_location:val("es-bio")
     }).eq("id", speakerId);
     if (a.error) return a;
-    return await sb.from("program_speakers").update({ topic }).eq("id", psId);
+    return await sb.from("program_speakers").update({ topic, ...bioPatch }).eq("id", psId);
   });
 }
 
@@ -4276,9 +4316,9 @@ function wire(){
   on("[data-dlshot]","click",el=>
     downloadHeadshot(el.getAttribute("data-dlshot"), el.getAttribute("data-name")));
   on("[data-bio]","click",el=>
-    copyBio(el.getAttribute("data-bio"), el.getAttribute("data-which")));
+    copyBio(el.getAttribute("data-bio"), el.getAttribute("data-which"), el.getAttribute("data-ps")));
   on("[data-biotxt]","click",el=>
-    downloadBio(el.getAttribute("data-biotxt"), el.getAttribute("data-name")));
+    downloadBio(el.getAttribute("data-biotxt"), el.getAttribute("data-name"), el.getAttribute("data-ps")));
   document.getElementById("sub-seen")?.addEventListener("click",()=>{
     if (view.id) { markSeen(view.id); seenAtOpen[view.id] = new Date().toISOString(); }
     render(); toast("Marked as seen"); });

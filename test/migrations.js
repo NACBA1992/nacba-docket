@@ -302,6 +302,32 @@ try {
   ok('someone with nothing on file starts with nothing', PF('00000000-0000-0000-0000-00000000bb03','headshot')==='false|' &&
      PF('00000000-0000-0000-0000-00000000bb03','bio')==='false|');
 
+  /* ---------------- 3.2 per-program bios ---------------- */
+  console.log('\n3.2 a bio for one program:');
+  // token aaa.. is booking c1 (Pat Example, b1) on the 240-minute workshop
+  const defBefore=one(`select bio||'|'||bio_short from speakers where id='00000000-0000-0000-0000-0000000000b1'`);
+  let r=one(`select speaker_save_program_bio('tok_aaaaaaaaaaaaaaaaaaaaaaaa','program','For this workshop only.','Short, for here.',false)->>'ok'`,'anon');
+  ok('a speaker can save a bio for this program through the token', r==='true', r);
+  ok('it is kept on the booking', one(`select bio_mode||'|'||program_bio from program_speakers where id='00000000-0000-0000-0000-0000000000c1'`)==='program|For this workshop only.');
+  ok('and the default is untouched', one(`select bio||'|'||bio_short from speakers where id='00000000-0000-0000-0000-0000000000b1'`)===defBefore);
+  const sb2=JSON.parse(one(`select speaker_bio('tok_aaaaaaaaaaaaaaaaaaaaaaaa')`,'anon'));
+  ok('the packet reads both back', sb2.bio_mode==='program' && sb2.program_bio_short==='Short, for here.' && sb2.bio===defBefore.split('|')[0]);
+  one(`select speaker_save_program_bio('tok_aaaaaaaaaaaaaaaaaaaaaaaa','program','Make this my default too.','Default now.',true)`,'anon');
+  ok('only "also make this my default" reaches the profile',
+     one(`select bio||'|'||bio_updated_by from speakers where id='00000000-0000-0000-0000-0000000000b1'`)==='Make this my default too.|speaker');
+  one(`select speaker_save_program_bio('tok_aaaaaaaaaaaaaaaaaaaaaaaa','default','','',false)`,'anon');
+  ok('switching back to the default keeps the program text for later',
+     one(`select bio_mode||'|'||program_bio from program_speakers where id='00000000-0000-0000-0000-0000000000c1'`)==='default|Make this my default too.');
+  ok('an empty program bio is refused', /Write the biography/.test(one(`select speaker_save_program_bio('tok_aaaaaaaaaaaaaaaaaaaaaaaa','program','  ','',false)->>'error'`,'anon')));
+  ok('a nonsense mode is refused', /Choose/.test(one(`select speaker_save_program_bio('tok_aaaaaaaaaaaaaaaaaaaaaaaa','cake','x','',false)->>'error'`,'anon')));
+  q(`update speaker_links set revoked=true where token='tok_bbbbbbbbbbbbbbbbbbbbbbbb'`);
+  ok('a revoked link cannot', /no longer active/.test(one(`select speaker_save_program_bio('tok_bbbbbbbbbbbbbbbbbbbbbbbb','program','x','',false)->>'error'`,'anon')));
+  q(`update speaker_links set revoked=false where token='tok_bbbbbbbbbbbbbbbbbbbbbbbb'`);
+  ok('anonymous visitors still cannot read program_speakers', one(`select count(*) from program_speakers`,'anon')==='0');
+  one(`update program_speakers set bio_mode='program', program_bio='Staff wrote this one.' where id='00000000-0000-0000-0000-0000000000c2'`,'staff');
+  ok('staff writing a program bio leave the default alone',
+     one(`select bio from speakers where id='00000000-0000-0000-0000-0000000000b2'`)==='');
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

@@ -608,3 +608,165 @@ end $$;
 drop trigger if exists trg_profile_into_booking on program_speakers;
 create trigger trg_profile_into_booking after insert on program_speakers
   for each row execute function public.profile_into_booking();
+
+
+-- ============================================================
+--  3.2  A biography for one program, without touching the default
+--  A booking either uses the speaker's default bio (the profile's) or
+--  carries its own, written for that program — a different angle for a
+--  different audience. A program bio NEVER overwrites the default unless
+--  the speaker ticks "also make this my default"; staff editing a
+--  program bio never touches the default at all.
+-- ============================================================
+
+alter table program_speakers add column if not exists bio_mode          text not null default 'default';
+alter table program_speakers add column if not exists program_bio       text not null default '';
+alter table program_speakers add column if not exists program_bio_short text not null default '';
+alter table program_speakers add column if not exists program_bio_at    timestamptz;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'program_speakers_bio_mode') then
+    alter table program_speakers add constraint program_speakers_bio_mode
+      check (bio_mode in ('default','program'));
+  end if;
+end $$;
+
+comment on column program_speakers.bio_mode is
+  'default = this program uses the speaker''s profile bio | program = program_bio below.';
+
+-- The booking a token belongs to.
+create or replace function public.booking_from_token(tok text)
+returns uuid language plpgsql security definer stable set search_path = public as $$
+declare link speaker_links%rowtype;
+begin
+  if tok is null or length(tok) < 16 then return null; end if;
+  select * into link from speaker_links where token = tok and revoked = false;
+  if not found then return null; end if;
+  return link.program_speaker_id;
+end $$;
+revoke all on function public.booking_from_token(text) from public, anon;
+
+-- speaker_bio, as in 20261102000200, plus this booking's choice.
+create or replace function public.speaker_bio(tok text)
+returns jsonb
+language plpgsql security definer stable set search_path = public
+as $$
+declare
+  sid uuid := public.speaker_from_token(tok);
+  bid uuid := public.booking_from_token(tok);
+  s   speakers%rowtype;
+  b   program_speakers%rowtype;
+begin
+  if sid is null then
+    return jsonb_build_object('ok', false, 'error', 'This link is no longer active.');
+  end if;
+  select * into s from speakers where id = sid;
+  select * into b from program_speakers where id = bid;
+  return jsonb_build_object(
+    'ok',             true,
+    'full_name',      s.full_name,
+    'firm',           s.firm,
+    'title',          s.preferred_title,
+    'bio',            s.bio,
+    'bio_short',      s.bio_short,
+    'linkedin',       s.linkedin,
+    'bio_updated_at', s.bio_updated_at,
+    'bio_updated_by', s.bio_updated_by,
+    'has_headshot',   s.headshot is not null,
+    'headshot_at',    s.headshot_at,
+    -- added in this build (3.2)
+    'bio_mode',          b.bio_mode,
+    'program_bio',       b.program_bio,
+    'program_bio_short', b.program_bio_short,
+    'program_bio_at',    b.program_bio_at
+  );
+end $$;
+
+revoke all on function public.speaker_bio(text) from public;
+grant execute on function public.speaker_bio(text) to anon, authenticated;
+
+-- The speaker chooses, for this program only. With p_also_default the same
+-- text becomes their default too — the only path by which a program bio
+-- reaches the profile.
+create or replace function public.speaker_save_program_bio(
+  tok             text,
+  p_mode          text,
+  p_bio           text,
+  p_bio_short     text,
+  p_also_default  boolean
+)
+returns jsonb
+language plpgsql security definer volatile set search_path = public
+as $$
+declare
+  sid uuid := public.speaker_from_token(tok);
+  bid uuid := public.booking_from_token(tok);
+begin
+  if sid is null or bid is null then
+    return jsonb_build_object('ok', false, 'error', 'This link is no longer active.');
+  end if;
+  if coalesce(p_mode, '') not in ('default', 'program') then
+    return jsonb_build_object('ok', false, 'error', 'Choose your default biography or one for this program.');
+  end if;
+  if length(coalesce(p_bio, '')) > 20000 or length(coalesce(p_bio_short, '')) > 2000 then
+    return jsonb_build_object('ok', false, 'error', 'That is longer than we can store.');
+  end if;
+  if p_mode = 'program' and btrim(coalesce(p_bio,'')) = '' and btrim(coalesce(p_bio_short,'')) = '' then
+    return jsonb_build_object('ok', false, 'error', 'Write the biography for this program first.');
+  end if;
+
+  if p_mode = 'program' then
+    update program_speakers
+       set bio_mode = 'program', program_bio = coalesce(p_bio, ''),
+           program_bio_short = coalesce(p_bio_short, ''), program_bio_at = now()
+     where id = bid;
+  else
+    -- Back to the default. The program text is kept, in case they switch back.
+    update program_speakers set bio_mode = 'default' where id = bid;
+  end if;
+
+  if p_mode = 'program' and coalesce(p_also_default, false) then
+    update speakers
+       set bio = coalesce(p_bio, ''), bio_short = coalesce(p_bio_short, ''),
+           bio_updated_at = now(), bio_updated_by = 'speaker'
+     where id = sid;
+  end if;
+
+  -- What this booking now has counts as its biography.
+  update deliverables d
+     set received = true, received_on = current_date, received_via = 'upload'
+   where d.program_speaker_id = bid and d.item = 'bio' and not d.received
+     and (p_mode = 'program'
+          or exists (select 1 from speakers s where s.id = sid
+                      and (btrim(s.bio) <> '' or btrim(s.bio_short) <> '')));
+
+  return jsonb_build_object('ok', true, 'mode', p_mode, 'saved_at', now());
+end $$;
+
+revoke all on function public.speaker_save_program_bio(text,text,text,text,boolean) from public;
+grant execute on function public.speaker_save_program_bio(text,text,text,text,boolean) to anon, authenticated;
+
+-- receive_from_profile (1.3), now leaving alone a booking that has its
+-- own program bio: a change to the default is not that program's bio.
+create or replace function public.receive_from_profile()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.headshot_at is not null and new.headshot_at is distinct from old.headshot_at then
+    update deliverables d
+       set received = true, received_on = current_date, received_via = 'profile'
+      from program_speakers ps join programs p on p.id = ps.program_id
+     where d.program_speaker_id = ps.id and ps.speaker_id = new.id
+       and d.item = 'headshot' and not d.received and p.event_date >= current_date;
+  end if;
+  if new.bio_updated_at is not null and new.bio_updated_at is distinct from old.bio_updated_at
+     and (btrim(new.bio) <> '' or btrim(new.bio_short) <> '') then
+    update deliverables d
+       set received = true, received_on = current_date, received_via = 'profile'
+      from program_speakers ps join programs p on p.id = ps.program_id
+     where d.program_speaker_id = ps.id and ps.speaker_id = new.id
+       and ps.bio_mode = 'default'
+       and d.item = 'bio' and not d.received and p.event_date >= current_date;
+  end if;
+  return new;
+end $$;

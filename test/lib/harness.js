@@ -118,7 +118,9 @@ function installDom(href){
     removeItem:k=>{delete store[k]}};
   global.__store=store;
   global.setTimeout=(f)=>0; global.clearTimeout=()=>{};
-  global.navigator={clipboard:{writeText:async t=>{global.__clip=t;}}};
+  // Node 22 has a read-only global navigator; plain assignment is ignored.
+  Object.defineProperty(global,'navigator',{configurable:true,writable:true,
+    value:{clipboard:{writeText:async t=>{global.__clip=t;}}}});
   global.confirm=()=>true; global.prompt=()=>null;
   global.URL=Object.assign(URL,{createObjectURL:()=>'blob:x',revokeObjectURL(){}});
   global.Blob=global.Blob||function(parts,o){this.parts=parts;this.type=o&&o.type;};

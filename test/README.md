@@ -354,3 +354,17 @@ through `speaker_headshot()`, and the staff bio through `staff_save_bio()`.
 In `migrations.js`, adding a returning speaker to a new program ticks
 headshot and bio from the profile on the way in, never the agreement, and
 leaves a booking on a program already held alone.
+
+    node test/programbio.js
+
+3.2, a bio for one program. The rule is that a program bio never overwrites
+the default, so the save is read back to prove nothing reaches
+`speakers.bio` and no bio RPC is called — only the booking is written.
+`packet.js` drives the speaker's side (the choice, the opt-in to make it
+the default, and that saving does not ask for it unless ticked), and
+`migrations.js` runs `speaker_save_program_bio()` for real: only the opt-in
+reaches the profile, switching back keeps the text, a revoked link cannot.
+
+The harness now sets `navigator` with `defineProperty`: Node 22 has a
+read-only global `navigator`, so a plain assignment was silently ignored and
+clipboard copies fell through to the prompt.

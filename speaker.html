@@ -9,6 +9,9 @@
 <meta name="theme-color" content="#0B243A">
 <title>NACBA Speaker Packet</title>
 <style>
+  .bio-choice{border:none;padding:0;margin:0 0 1rem;display:flex;flex-direction:column;gap:.35rem}
+  .bio-opt{display:flex;gap:.5rem;align-items:center;font-size:.95rem;cursor:pointer}
+  .bio-opt input{width:16px;height:16px;margin:0}
   :root{
     --ground:#F0F3F6; --surface:#FFF; --surface-2:#F6F8FA;
     --ink:#0B243A; --muted:#52657A; --faint:#8497A9;
@@ -554,7 +557,28 @@ function render(d) {
     '<p class="sub">Write this once and we keep it. It is what the moderator reads out, ' +
     "what goes beside your name when we promote the program, and what we reuse the next " +
     "time you speak \u2014 so you should not be asked for it again.</p>" +
-    '<div class="panel"><div class="bio-form">' +
+    '<div class="panel">' +
+    /* 3.2: this program can use the default, or have its own. */
+    '<fieldset class="bio-choice"><legend class="up-label">For this program</legend>' +
+    '<label class="bio-opt"><input type="radio" name="bio-mode" id="bio-mode-default" value="default" checked> ' +
+      "Use my default biography</label>" +
+    '<label class="bio-opt"><input type="radio" name="bio-mode" id="bio-mode-program" value="program"> ' +
+      "Write a biography just for this program</label>" +
+    '<p class="up-status" id="bio-mode-status"></p></fieldset>' +
+
+    '<div class="bio-form" id="bio-program-box" hidden>' +
+    '<p class="sub" style="margin:0 0 .6rem">Used for this program only. Your default stays as it is ' +
+    "unless you tick the box below.</p>" +
+    '<label class="up-label" for="pbio-short">Short version, for this program</label>' +
+    '<textarea id="pbio-short" rows="3"></textarea>' +
+    '<label class="up-label" for="pbio-full">Full version, for this program</label>' +
+    '<textarea id="pbio-full" rows="8"></textarea>' +
+    '<label class="bio-opt"><input type="checkbox" id="pbio-also"> Also make this my default biography</label>' +
+    '<button class="btn primary" id="pbio-go">Save for this program</button>' +
+    '<p class="up-status" id="pbio-status"></p></div>' +
+
+    '<div class="bio-form" id="bio-default-box">' +
+    '<p class="up-head" style="margin:0 0 .4rem">Your default biography</p>' +
 
     '<label class="up-label" for="bio-short">Short version \u2014 for your introduction on air</label>' +
     '<textarea id="bio-short" rows="3" placeholder="Two sentences. Who you are, where you practice, ' +
@@ -570,7 +594,7 @@ function render(d) {
     '<input type="text" id="bio-li" placeholder="https://www.linkedin.com/in/\u2026">' +
 
     '<button class="btn primary" id="bio-go">Save my biography</button>' +
-    '<p class="up-status" id="bio-status">Loading what we already have\u2026</p>' +
+    '<p class="up-status" id="bio-status">Loading what we already have\u2026</p></div>' +
 
     '<div class="up-sent"><p class="up-head">Your headshot</p>' +
     '<p class="sub" style="margin:0 0 .5rem">Used for NACBA promotion only, and kept against ' +
@@ -779,6 +803,10 @@ function wireBio(d){
       shortEl.value = r.bio_short || "";
       fullEl.value  = r.bio || "";
       liEl.value    = r.linkedin || "";
+      /* 3.2: this booking's choice, and its own text if it has one. */
+      if (pShort) pShort.value = r.program_bio_short || "";
+      if (pFull)  pFull.value  = r.program_bio || "";
+      setMode(r.bio_mode === "program" ? "program" : "default");
       recount();
       showShot(r.has_headshot ? (r.headshot_at || true) : null);
       say(status, r.bio_updated_at
@@ -787,6 +815,48 @@ function wireBio(d){
         : "", r.bio_updated_by === "staff" ? "" : "");
     } catch (e) { say(status, "", ""); recount(); showShot(null); }
   })();
+
+  /* ---- one program, or the default (3.2) ---- */
+  const pShort = document.getElementById("pbio-short"), pFull = document.getElementById("pbio-full");
+  const pAlso = document.getElementById("pbio-also"), pGo = document.getElementById("pbio-go");
+  const pStat = document.getElementById("pbio-status"), mStat = document.getElementById("bio-mode-status");
+  const mDef = document.getElementById("bio-mode-default"), mProg = document.getElementById("bio-mode-program");
+  const pBox = document.getElementById("bio-program-box");
+  function setMode(mode){
+    if (mDef)  mDef.checked  = mode !== "program";
+    if (mProg) mProg.checked = mode === "program";
+    if (pBox)  pBox.hidden   = mode !== "program";
+  }
+  mProg?.addEventListener("change", () => { setMode("program"); say(mStat, ""); });
+  mDef?.addEventListener("change", async () => {
+    setMode("default");
+    try {
+      const { data: r, error } = await sb.rpc("speaker_save_program_bio", {
+        tok, p_mode: "default", p_bio: "", p_bio_short: "", p_also_default: false });
+      if (error || !r?.ok) say(mStat, r?.error || "That didn't save. Please try again.", "err");
+      else say(mStat, "This program will use your default biography.", "ok");
+    } catch (e) { say(mStat, "That didn't save. Please try again.", "err"); }
+  });
+  pGo?.addEventListener("click", async () => {
+    if (!pShort.value.trim() && !pFull.value.trim()) {
+      say(pStat, "Write something first \u2014 even a couple of sentences helps.", "err"); return;
+    }
+    pGo.disabled = true; say(pStat, "Saving\u2026");
+    try {
+      const { data: r, error } = await sb.rpc("speaker_save_program_bio", {
+        tok, p_mode: "program", p_bio: pFull.value, p_bio_short: pShort.value,
+        p_also_default: !!pAlso?.checked });
+      if (error)       say(pStat, "That didn't save. Please try again, or email your coordinator.", "err");
+      else if (!r?.ok) say(pStat, r?.error || "That didn't save.", "err");
+      else {
+        say(pStat, pAlso?.checked
+          ? "Saved for this program, and as your default."
+          : "Saved for this program. Your default biography is unchanged.", "ok");
+        if (pAlso?.checked) { shortEl.value = pShort.value; fullEl.value = pFull.value; recount(); }
+      }
+    } catch (e) { say(pStat, "That didn't save. Please try again.", "err"); }
+    pGo.disabled = false;
+  });
 
   /* ---- save the text ---- */
   go.addEventListener("click", async () => {

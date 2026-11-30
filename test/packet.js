@@ -42,5 +42,28 @@ render(packet({deliverables:[{item:'powerpoint',received:false,scope:'program',p
 ok('an item marked not needed says so, and is not "awaiting"',
    /not needed/.test(H.slice(html(),'PowerPoint — due','</span></span>')) && !/awaiting/.test(H.slice(html(),'PowerPoint — due','</span></span>')));
 
-module.exports={packet};
-if(require.main===module) H.done();
+console.log('\n3.2 one bio for this program, or the default:');
+(async()=>{
+  global.__reply=global.__reply||{};
+  H.setReply(c=>c.rpc==='speaker_bio' ? {data:{ok:true,bio:'Default full.',bio_short:'Default short.',linkedin:'',
+     bio_mode:'program',program_bio:'Workshop full.',program_bio_short:'Workshop short.'},error:null} : null);
+  render(packet());
+  const sec=H.block(html(),'<section id="bio">');
+  ok('the choice is inside the bio section', /id="bio-mode-default"/.test(sec) && /id="bio-mode-program"/.test(sec));
+  ok('with a box for this program and an opt-in to make it the default', /id="pbio-short"/.test(sec) && /id="pbio-also"/.test(sec));
+  await H.tick(); await H.tick();
+  ok('a booking with its own bio opens on it, with its text', H.st['bio-mode-program'].checked===true &&
+     H.st['bio-program-box'].hidden===false && H.st['pbio-short'].value==='Workshop short.');
+  ok('the default is still loaded beside it, untouched', H.st['bio-short'].value==='Default short.');
+  H.setReply(null); H.rpcCalls.length=0;
+  H.setVal('pbio-short','New short.'); H.setVal('pbio-full','New full.'); H.st['pbio-also'].checked=false;
+  H.fireId('pbio-go'); await H.tick(); await H.tick();
+  const r=H.rpcCalls.find(x=>x.name==='speaker_save_program_bio');
+  ok('saving sends this program\'s bio and does not ask to change the default',
+     r && r.args.p_mode==='program' && r.args.p_bio_short==='New short.' && r.args.p_also_default===false, JSON.stringify(r&&r.args));
+  ok('and says the default is unchanged', /default biography is unchanged/.test(H.st['pbio-status'].textContent));
+  H.rpcCalls.length=0; H.fireId('bio-mode-default','change'); await H.tick(); await H.tick();
+  const d=H.rpcCalls.find(x=>x.name==='speaker_save_program_bio');
+  ok('choosing the default saves just that choice', d && d.args.p_mode==='default' && d.args.p_also_default===false);
+  H.done();
+})();

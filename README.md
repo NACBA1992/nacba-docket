@@ -173,6 +173,16 @@ returning speaker is not chased for them again. The agreement is never carried
 over. The program page says "headshot and bio from their profile" under each
 speaker it applies to.
 
+**A bio for one program.** On their packet page a speaker chooses, for that
+program, **Use my default biography** or **Write a biography just for this
+program**. A program bio is kept on the booking and never overwrites the
+default unless the speaker ticks **Also make this my default biography**.
+Staff can do the same from the speaker's row on the program page (Edit), and
+that never touches the default at all. Copy and Save .txt on a program page
+give the program's bio where it has one; the speaker's own page gives the
+default. Switching a program back to the default keeps its text in case it is
+wanted again.
+
 **Duplicates.** Adding a speaker to a program looks on the roster first — by
 email, then by name with titles, middle names and suffixes (Esq., J.D., Jr.)
 taken out — and if someone matches, asks rather than creating a second
