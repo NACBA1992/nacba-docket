@@ -133,6 +133,30 @@ Decisions the plan did not make, each chosen to be easy to undo.
   all four of these real checks instead of skipped ones** — worth doing on
   whichever machine is used to sign this off.
 
+**The migration has now been run for real** (November 30, 2026, PostgreSQL
+17.12, on a throwaway local cluster — never against the live project). All 33
+migration files applied in order to an empty database, this build's file applied
+a second time without complaint, and `test/migrations.js` passed all 141 of its
+assertions, including the row-level-security checks as staff, as someone not on
+the allow-list, and as an anonymous visitor holding a speaker link. The closing
+verification query returned 38 rows, every one `ok`; six faults were then
+introduced on purpose (a column dropped, row-level security turned off, a
+trigger dropped, a seed row deleted, `anon` granted a staff-only function, and
+`anon` denied the signing function) and it flagged all six. With Playwright
+installed, `convert.js` was conclusive ten runs out of ten, and `screens.js` and
+`featured.js` ran their browser halves.
+
+To repeat all of that on another machine:
+
+```
+brew install postgresql@17
+npm i -D playwright && npx playwright install chromium
+LC_ALL=en_US.UTF-8 initdb -U postgres -A trust -D /tmp/pgtest
+LC_ALL=en_US.UTF-8 pg_ctl -D /tmp/pgtest -o "-p 55432 -c unix_socket_directories=''" start
+PGTEST_HOST=127.0.0.1 PGTEST_PORT=55432 PGTEST_USER=postgres node test/all.js
+pg_ctl -D /tmp/pgtest stop && rm -rf /tmp/pgtest
+```
+
 ### Quality pass — what was tried, and what was found
 
 Tried: bad and huge uploads (11 MB, empty, garbage), an iPhone HEIC photo,
