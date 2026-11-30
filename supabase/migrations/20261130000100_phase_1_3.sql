@@ -1,7 +1,10 @@
 -- ============================================================
 --  NACBA Speaker Docket — the Phase 1 to 3 build (November 2026)
---  Safe to re-run. Apply with `supabase db push`, BEFORE the matching
---  code is merged to main.
+--  Safe to re-run. Paste this whole file into the Supabase dashboard SQL
+--  editor and Run it -- the CLI cannot reach this project (`db push` returns
+--  403). Apply it BEFORE the matching code is merged to main, and read the
+--  result of the verification query at the foot of this file: every row
+--  should say "ok".
 --
 --  One file for the whole build, in sections numbered after the items in
 --  the build plan (1.1, 1.3, 1.7 ...). Every statement is idempotent:
@@ -1126,3 +1129,90 @@ end $$;
 drop trigger if exists trg_stamp_note on notes;
 create trigger trg_stamp_note before insert on notes
   for each row execute function public.stamp_note();
+
+
+-- ============================================================
+--  Verification
+--
+--  This project's migrations are applied by pasting them into the
+--  Supabase dashboard SQL editor, which shows the result of the LAST
+--  statement only -- so every check below is one query. Read the
+--  result: every row should say "ok". Anything else names what is
+--  missing, and the rest of this file can safely be run again.
+--
+--  Nothing here writes. It is only catalogue lookups, so it is also
+--  harmless on a database where the build is already applied.
+-- ============================================================
+
+with col(t, c) as (
+  values ('programs','duration_minutes'),
+         ('deliverables','received_via'),  ('deliverables','reviewed'),
+         ('deliverables','reviewed_by'),   ('deliverables','reviewed_at'),
+         ('deliverables','not_needed'),    ('deliverables','not_needed_reason'),
+         ('deliverables','not_needed_by'), ('deliverables','not_needed_at'),
+         ('speakers','is_vendor'),         ('speakers','vendor_note'),
+         ('program_speakers','bio_mode'),  ('program_speakers','program_bio'),
+         ('program_speakers','program_bio_short'),
+         ('program_speakers','program_bio_at')
+),
+tbl(t) as (
+  values ('role_defaults'), ('deliverable_types'),
+         ('agreement_signatures'), ('notes')
+),
+trg(n) as (
+  values ('trg_stamp_deliverable'),      ('trg_receive_on_upload'),
+         ('trg_receive_from_profile'),   ('trg_stamp_role_default'),
+         ('trg_program_defaults'),       ('trg_stamp_deliverable_type'),
+         ('trg_profile_into_booking'),   ('trg_stamp_note')
+),
+-- Staff-only functions: anonymous visitors must NOT be able to call these.
+anon_closed(sig) as (
+  values ('public.merge_speakers(uuid,uuid,jsonb)'),
+         ('public.role_default(text,date)'),
+         ('public.deliverable_scope(text)'),
+         ('public.booking_from_token(text)'),
+         ('public.import_profiles_preview()'),
+         ('public.import_profiles_apply(jsonb)')
+),
+-- Speaker-link functions: anonymous visitors MUST be able to call these,
+-- or the packet and the agreement stop working for speakers.
+anon_open(sig) as (
+  values ('public.speaker_packet(text)'),
+         ('public.speaker_bio(text)'),
+         ('public.speaker_save_program_bio(text,text,text,text,boolean)'),
+         ('public.speaker_sign_agreement(text,text,boolean,text,text,text)')
+),
+checks(sort, what, ok) as (
+  select 1, 'column ' || t || '.' || c,
+         exists (select 1 from information_schema.columns
+                  where table_schema = 'public' and table_name = t
+                    and column_name = c)
+    from col
+  union all
+  select 2, 'table ' || t || ' exists, with row level security on',
+         exists (select 1 from pg_class k
+                  join pg_namespace n on n.oid = k.relnamespace
+                 where n.nspname = 'public' and k.relname = t
+                   and k.relkind = 'r' and k.relrowsecurity)
+    from tbl
+  union all
+  select 3, 'trigger ' || n,
+         exists (select 1 from pg_trigger where tgname = n and not tgisinternal)
+    from trg
+  union all
+  select 4, 'the five deliverable types are seeded',
+         (select count(*) = 5 from deliverable_types)
+  union all
+  select 5, 'closed to anonymous: ' || sig,
+         to_regprocedure(sig) is not null
+         and not has_function_privilege('anon', to_regprocedure(sig)::oid, 'EXECUTE')
+    from anon_closed
+  union all
+  select 6, 'open to anonymous: ' || sig,
+         to_regprocedure(sig) is not null
+         and has_function_privilege('anon', to_regprocedure(sig)::oid, 'EXECUTE')
+    from anon_open
+)
+select case when ok then 'ok' else '>>> CHECK THIS' end as result, what
+  from checks
+ order by (ok is not true) desc, sort, what;

@@ -2391,7 +2391,7 @@ function historyFor(speakerId){
 
 /* Search that forgives how a name is written: every word typed has to be
    somewhere in the name, firm or email, in any order, ignoring case and
-   punctuation. So "jenny doling" finds "Jenny L. Doling, Esq." — which a
+   punctuation. So "dana whitfield" finds "Dana L. Whitfield, Esq." — which a
    plain substring match did not. */
 const fold = t => String(t||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")
   .replace(/[^a-z0-9@.]+/g," ").trim();
@@ -2404,8 +2404,8 @@ function rosterMatches(s, q){
 
 /* ---- is this someone we already have? (1.5) ----
    Email first: an address is the one thing two people do not share. Then
-   the name with titles, suffixes and middle names taken out, so "Jenny L.
-   Doling, Esq." and "Jenny Doling" are recognised as one person, as are
+   the name with titles, suffixes and middle names taken out, so "Dana L.
+   Whitfield, Esq." and "Dana Whitfield" are recognised as one person, as are
    "Hon. Pat Ellery" and "Pat Ellery". Suggestions only — a person decides. */
 const NAME_SUFFIX = /(^|[\s,])(esq|j\.?\s?d|jr|sr|ii|iii|iv|ph\.?\s?d|cpa|ll\.?\s?m|mba|cfp)\.?(?=[\s,]|$)/g;
 const NAME_PREFIX = /^(hon|honorable|judge|justice|dr|prof|professor|mr|mrs|ms|mx)$/;

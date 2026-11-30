@@ -10,7 +10,7 @@ const sp=(id,sid,name)=>({id,topic:'',confirmation:'confirmed',sort_order:0,spea
   deliverables:['agreement','bio','headshot','outline','powerpoint'].map(it=>({id:id+'-'+it,item:it,received:false}))});
 const prog=(id,date,title,speakers,o)=>Object.assign({id,slug:id,event_date:date,kind:'paid',title,description:'d',note:'',archived:false,
   program_speakers:speakers||[],tasks:[],updated_at:'2026-11-01T00:00:00Z'},o||{});
-const world=list=>{ programs=list; roster=[{id:'s1',full_name:'Avery Brooks',email:'',firm:''},{id:'s2',full_name:'Jenny L. Doling, Esq.',email:'',firm:''}];
+const world=list=>{ programs=list; roster=[{id:'s1',full_name:'Avery Brooks',email:'',firm:''},{id:'s2',full_name:'Dana L. Whitfield, Esq.',email:'',firm:''}];
   links={}; uploads={}; team=[]; categories=[]; progCats={}; spkCats={}; metrics={}; runSheet={}; progPeople={}; history=[]; bios={};
   notes={}; sigs={}; session={user:{email:'coord@example.org'}}; myEmail='coord@example.org'; busy=false; };
 const renders=(v)=>{ try { clearWiring(); view=v; render(); return !/undefined|NaN|\[object Object\]/.test(html().replace(/data-[a-z]+="[^"]*"/g,'')); } catch(e){ console.log('      threw: '+e.message); return false; } };
@@ -62,9 +62,9 @@ const renders=(v)=>{ try { clearWiring(); view=v; render(); return !/undefined|N
 
   console.log('\nduplicate names, from the Speakers tab:');
   world([]); clearWiring(); view={name:'season',tab:'roster',speakerId:null,q:''}; render();
-  setVal('rs-new','Jenny Doling'); let asked=''; global.confirm=m=>{asked=m; return false;};
+  setVal('rs-new','Dana Whitfield'); let asked=''; global.confirm=m=>{asked=m; return false;};
   calls.length=0; await addRosterSpeaker();
-  ok('a near-match is offered before a second profile is made', /Jenny L. Doling, Esq./.test(asked) && !calls.some(c=>c.kind==='insert'));
+  ok('a near-match is offered before a second profile is made', /Dana L. Whitfield, Esq./.test(asked) && !calls.some(c=>c.kind==='insert'));
   global.confirm=()=>true;
 
   console.log('\na signed-out user with a link to a program:');

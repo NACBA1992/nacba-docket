@@ -4,15 +4,15 @@
 // The search bug was not in the filter at all: typing re-rendered the page
 // and threw away the box being typed into, so focus was lost after the first
 // letter. So the test types, lets the re-render happen, and asserts the new
-// box has the focus back — and separately that "jenny doling" now finds
-// "Jenny L. Doling, Esq.", which a plain substring match never did.
+// box has the focus back — and separately that "dana whitfield" now finds
+// "Dana L. Whitfield, Esq.", which a plain substring match never did.
 const H=require('./lib/harness');
 const {ok,html,block,fire,fireId,clearWiring,calls,setVal}=H;
 H.loadApp();
 todayUTC=()=>new Date(Date.UTC(2026,10,30));
 
 const S=[
-  {id:'s1',full_name:'Jenny L. Doling, Esq.',firm:'JDL Law',email:'jd@example.org',speaker_type:'debtor_attorney',is_vendor:false,
+  {id:'s1',full_name:'Dana L. Whitfield, Esq.',firm:'Whitfield Law',email:'dw@example.org',speaker_type:'debtor_attorney',is_vendor:false,
    address:'1 Main St',headshot_location:'Drive/heads',bio_location:'Drive/bios',preferred_title:'',phone:'',pronunciation:'',notes:''},
   {id:'s2',full_name:'Avery Brooks',firm:'Brooks LLP',email:'ab@example.org',speaker_type:'trustee',is_vendor:false},
   {id:'s3',full_name:'Casey Vendor',firm:'Case Software',email:'cv@example.org',speaker_type:'other',is_vendor:true}];
@@ -53,8 +53,8 @@ fire('data-rsort','vendor'); h=html();
 ok('by the vendor flag', rowsOf(h)[2]==='s3');
 
 console.log('\nsearch:');
-ok('every word has to match, in any order', rowsMatch('doling jenny')==='s1');
-ok('punctuation and middle initials do not get in the way', rowsMatch('jenny doling')==='s1');
+ok('every word has to match, in any order', rowsMatch('whitfield dana')==='s1');
+ok('punctuation and middle initials do not get in the way', rowsMatch('dana whitfield')==='s1');
 ok('firm and email are searched too', rowsMatch('case software')==='s3' && rowsMatch('ab@example')==='s2');
 ok('a miss says so', show({q:'nobody here'}).includes('Nobody matches those filters.'));
 function rowsMatch(q){ return rowsOf(show({q})).join(); }
@@ -62,7 +62,7 @@ function rowsMatch(q){ return rowsOf(show({q})).join(); }
 show({});
 global.__focused=null;
 const pending=[]; global.setTimeout=f=>{pending.push(f); return 1;};
-fireId('r-q','input',{target:{value:'jen',selectionStart:3}});
+fireId('r-q','input',{target:{value:'dan',selectionStart:3}});
 pending.forEach(f=>f());
 ok('after the list redraws, the search box has the focus back', global.__focused==='r-q');
 ok('and the list is filtered', rowsOf(html()).join()==='s1');
@@ -83,7 +83,7 @@ ok('the roster query carries address, headshot and bio locations',
    ['address','headshot_location','bio_location'].every(c=>sel.includes(c)));
 (async()=>{
   world(); clearWiring(); view={name:'season',tab:'roster',speakerId:'s1',editRoster:true,q:''}; render();
-  calls.length=0; setVal('rs-name','Jenny L. Doling, Esq.');
+  calls.length=0; setVal('rs-name','Dana L. Whitfield, Esq.');
   await saveRosterSpeaker('s1');
   const up=calls.find(c=>c.table==='speakers'&&c.kind==='update');
   ok('saving sends back the address that was on file, not a blank',

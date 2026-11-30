@@ -165,25 +165,46 @@ It adds tables and columns and replaces some functions. It does **not** change
 or delete any existing row. (New columns get default values on existing rows,
 and one small settings table is filled in.)
 
-From the project folder, with the CLI already linked to project
-`lnollnddtavdhigkkefy`, run:
+**Apply it in the dashboard SQL editor, not with the CLI.** The Supabase CLI
+cannot reach this project: `supabase db push` and `supabase db pull` both return
+403, because the role this account holds in NACBA's organization is below the one
+the Management API needs for schema access. Every one of the 29 migrations already
+applied to this project went through the dashboard editor, and so should this one.
 
-```
-supabase db push
-```
+1. Open the project `lnollnddtavdhigkkefy` in the Supabase dashboard → **SQL Editor**.
+2. Paste the whole of `supabase/migrations/20261130000100_phase_1_3.sql` and press **Run**.
+3. The script ends with a verification query. **Read its result**: every row should
+   say `ok`. Any row reading `>>> CHECK THIS` names what is missing; fix that and
+   run the file again (it is safe to re-run).
 
-Then `supabase migration list` should show `20261130000100` as applied.
+The editor parses the entire script before it executes any of it, so a fault
+anywhere silently prevents the whole thing from running — which is why the result
+of that last query is the thing to check, rather than the absence of an error.
+
+(If whoever applies this *does* hold a Supabase role with Management API access,
+`supabase db push` from the project folder does the same job, and
+`supabase migration list` should then show `20261130000100` as applied.)
 
 ---
 
 ## Before merging
 
 **The order matters: apply the migration first, then merge the pull request.**
-Merging publishes the new app at docket.nacba.org straight away. If the order
-slips, the existing screens keep working (everything new is read separately, and
-creating or editing a program leaves out the new length until the database has
-it), but the new features will show errors or empty panels until the migration is
-applied. So: migration first.
+Merging publishes the new app at docket.nacba.org straight away.
+
+The staff side degrades quietly if the order slips: every new column and table is
+read in its own query, so the existing screens keep working, programs read as 90
+minutes, and the new panels are simply empty.
+
+**The speaker side does not.** Signing on screen (3.4) replaced the old
+print-sign-and-upload path in `agreement.html`, and the old path is gone. Speaker
+links that are already out there stay live, so a speaker who opens their agreement
+between the merge and the migration will type their name, press **Sign**, and be
+told "That didn't sign. Please try again." — with no other way to return the
+agreement. That is the real cost of getting the order wrong, and it falls on
+speakers rather than on staff.
+
+So: migration first, and confirm its verification query reads `ok` before merging.
 
 ### Five-minute checklist for Tara, once both are done
 
