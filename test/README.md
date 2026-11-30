@@ -254,3 +254,14 @@ pre-existing data loss this item fixed: the roster query never loaded
 address, headshot location or bio location, so saving the roster's edit
 form wrote blanks over them. The save payload is read back to prove the
 values on file survive.
+
+    node test/duplicates.js
+
+1.5, duplicates. The thing being prevented is a second profile created
+silently, so the near-match case asserts that nothing at all is inserted
+until a person picks "this one" or "someone new", and then that exactly one
+of those paths was taken. The merge is checked from the screen's side: no
+call is made by looking, a No at the confirm writes nothing, and a Yes sends
+`merge_speakers` the choices exactly as clicked. What the database then does
+with them — bookings moved, uploads kept, the same-program refusal, the log
+line — is checked for real in `migrations.js`.

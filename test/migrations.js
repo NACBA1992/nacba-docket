@@ -135,6 +135,46 @@ try {
   ok('someone not on the allow-list cannot touch deliverables',
      one(`update deliverables set reviewed=false returning 1`,'stranger')==='');
 
+  /* ---------------- 1.5 merging duplicate speakers ---------------- */
+  console.log('\n1.5 merging two profiles:');
+  q(`insert into categories (id, name) values ('00000000-0000-0000-0000-0000000000f1','Merge Test Topic') on conflict do nothing;
+     insert into speakers (id, full_name, email, firm, phone, notes) values
+       ('00000000-0000-0000-0000-0000000000d1','Robin Q. Sample, Esq.','robin@example.org','Old Firm','111','note one'),
+       ('00000000-0000-0000-0000-0000000000d2','Robin Sample','robin@example.org','New Firm','','note two');
+     insert into speaker_categories values ('00000000-0000-0000-0000-0000000000d2','00000000-0000-0000-0000-0000000000f1');
+     insert into programs (id, slug, event_date, title) values
+       ('00000000-0000-0000-0000-0000000000e1','m1','2027-01-05','Merge One'),
+       ('00000000-0000-0000-0000-0000000000e2','m2','2027-02-05','Merge Two');
+     insert into program_speakers (id, program_id, speaker_id) values
+       ('00000000-0000-0000-0000-0000000000e3','00000000-0000-0000-0000-0000000000e1','00000000-0000-0000-0000-0000000000d1'),
+       ('00000000-0000-0000-0000-0000000000e4','00000000-0000-0000-0000-0000000000e2','00000000-0000-0000-0000-0000000000d2');
+     insert into speaker_uploads (program_speaker_id, kind, filename, data) values
+       ('00000000-0000-0000-0000-0000000000e4','outline','kept.pdf','x'::bytea);`);
+  const K="'00000000-0000-0000-0000-0000000000d1'", Dr="'00000000-0000-0000-0000-0000000000d2'";
+  ok('a stranger cannot merge', /Not permitted/.test(one(`select merge_speakers(${K},${Dr},'{}')`,'stranger')));
+  ok('anonymous visitors cannot even call it', /permission denied/.test(one(`select merge_speakers(${K},${Dr},'{}')`,'anon')));
+  ok('the same person twice is refused', /two different/.test(one(`select merge_speakers(${K},${K},'{}')`,'staff')));
+  q(`insert into program_speakers (id, program_id, speaker_id) values
+       ('00000000-0000-0000-0000-0000000000e5','00000000-0000-0000-0000-0000000000e1','00000000-0000-0000-0000-0000000000d2');`);
+  const clash=one(`select merge_speakers(${K},${Dr},'{}')->>'error'`,'staff');
+  ok('both booked on one program: refused, and it says which', /Merge One/.test(clash), clash);
+  ok('and nothing moved', one(`select count(*) from program_speakers where speaker_id=${Dr}`)==='2');
+  q(`delete from program_speakers where id='00000000-0000-0000-0000-0000000000e5'`);
+  const res=one(`select merge_speakers(${K},${Dr},'{"full_name":"drop","firm":"drop"}')`,'staff');
+  ok('the merge runs', /"ok": true/.test(res) && /"programs_moved": 1/.test(res), res);
+  ok('the folded-in profile is gone', one(`select count(*) from speakers where id=${Dr}`)==='0');
+  ok('both program histories now belong to the survivor',
+     one(`select count(*) from program_speakers where speaker_id=${K}`)==='2');
+  ok('the moved booking kept its upload',
+     one(`select count(*) from speaker_uploads where program_speaker_id='00000000-0000-0000-0000-0000000000e4'`)==='1');
+  ok('the chosen fields won, the rest stayed',
+     one(`select full_name||'|'||firm||'|'||phone from speakers where id=${K}`)==='Robin Sample|New Firm|111');
+  ok('notes from both are kept', one(`select notes from speakers where id=${K}`)==='note one\nnote two');
+  ok('topic tags are combined', one(`select count(*) from speaker_categories where speaker_id=${K}`)==='1');
+  ok('the change log says what was merged into what',
+     /^Robin Sample <robin@example.org> merged into Robin Q. Sample, Esq.\|Robin Sample — 1 program moved across\|coord@example.org$/.test(
+       one(`select old_value||'|'||new_value||'|'||changed_by from change_log where field='merged'`)));
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

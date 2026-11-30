@@ -238,3 +238,118 @@ comment on column speakers.is_vendor is
   'This person is a vendor contact (for example a Bonanza Week vendor), not only a speaker.';
 comment on column speakers.vendor_note is
   'Short staff note: company, product, which Bonanza Week, anything worth knowing.';
+
+
+-- ============================================================
+--  1.5  Merging two speaker profiles that are the same person
+--  Runs only when a staff member presses Merge, after seeing both
+--  profiles side by side. Nothing in this file merges anyone.
+--
+--  p_keep survives; p_drop is folded into it and removed. Both program
+--  histories are kept: every booking of p_drop is moved to p_keep, with
+--  its deliverables, uploads and packet link intact (they hang off the
+--  booking, not the person). Topic tags are combined.
+--
+--  p_take says, field by field, whose value wins: 'drop' takes p_drop's,
+--  anything else keeps p_keep's. The headshot, the bio and the name
+--  recording move as a unit with their own format and date columns, so a
+--  headshot is never paired with the other profile's mime type.
+--
+--  Refused, rather than guessed at, when both people are booked on the
+--  same program: one of those two bookings would have to go, with its
+--  deliverables and uploads, and that is a decision for a person.
+--
+--  Logged: the field edits and the removal are logged by log_changes()
+--  as usual, and one extra 'merged' row says what was merged into what.
+-- ============================================================
+
+create or replace function public.merge_speakers(p_keep uuid, p_drop uuid, p_take jsonb)
+returns jsonb
+language plpgsql security definer volatile set search_path = public
+as $$
+declare
+  k speakers%rowtype; d speakers%rowtype;
+  t jsonb := coalesce(p_take, '{}'::jsonb);
+  clash text; moved int;
+  pick boolean;
+begin
+  if not public.is_allowed() then
+    return jsonb_build_object('ok', false, 'error', 'Not permitted.');
+  end if;
+  if p_keep is null or p_drop is null or p_keep = p_drop then
+    return jsonb_build_object('ok', false, 'error', 'Choose two different people.');
+  end if;
+  select * into k from speakers where id = p_keep for update;
+  if not found then return jsonb_build_object('ok', false, 'error', 'The profile to keep no longer exists.'); end if;
+  select * into d from speakers where id = p_drop for update;
+  if not found then return jsonb_build_object('ok', false, 'error', 'The profile to merge in no longer exists.'); end if;
+
+  select string_agg(p.title || ' (' || to_char(p.event_date, 'Mon DD, YYYY') || ')', '; ')
+    into clash
+    from program_speakers a
+    join program_speakers b on b.program_id = a.program_id
+    join programs p on p.id = a.program_id
+   where a.speaker_id = p_keep and b.speaker_id = p_drop;
+  if clash is not null then
+    return jsonb_build_object('ok', false, 'error',
+      'Both are booked on ' || clash || '. Remove one of those bookings first, then merge.');
+  end if;
+
+  -- 1. the bookings, and with them everything that hangs off a booking
+  update program_speakers set speaker_id = p_keep where speaker_id = p_drop;
+  get diagnostics moved = row_count;
+
+  -- 2. topic tags, combined
+  insert into speaker_categories (speaker_id, category_id)
+  select p_keep, category_id from speaker_categories where speaker_id = p_drop
+  on conflict do nothing;
+
+  -- 3. the record being folded in goes first, so its name is free to take
+  delete from speakers where id = p_drop;
+
+  -- 4. the survivor takes whatever was chosen
+  update speakers set
+    full_name       = case when t->>'full_name'       = 'drop' then d.full_name       else k.full_name end,
+    email           = case when t->>'email'           = 'drop' then d.email           else k.email end,
+    phone           = case when t->>'phone'           = 'drop' then d.phone           else k.phone end,
+    firm            = case when t->>'firm'            = 'drop' then d.firm            else k.firm end,
+    preferred_title = case when t->>'preferred_title' = 'drop' then d.preferred_title else k.preferred_title end,
+    address         = case when t->>'address'         = 'drop' then d.address         else k.address end,
+    pronunciation   = case when t->>'pronunciation'   = 'drop' then d.pronunciation   else k.pronunciation end,
+    speaker_type    = case when t->>'speaker_type'    = 'drop' then d.speaker_type    else k.speaker_type end,
+    linkedin        = case when t->>'linkedin'        = 'drop' then d.linkedin        else k.linkedin end,
+    headshot        = case when t->>'headshot'   = 'drop' then d.headshot        else k.headshot end,
+    headshot_mime   = case when t->>'headshot'   = 'drop' then d.headshot_mime   else k.headshot_mime end,
+    headshot_at     = case when t->>'headshot'   = 'drop' then d.headshot_at     else k.headshot_at end,
+    bio             = case when t->>'bio'        = 'drop' then d.bio             else k.bio end,
+    bio_short       = case when t->>'bio'        = 'drop' then d.bio_short       else k.bio_short end,
+    bio_updated_at  = case when t->>'bio'        = 'drop' then d.bio_updated_at  else k.bio_updated_at end,
+    bio_updated_by  = case when t->>'bio'        = 'drop' then d.bio_updated_by  else k.bio_updated_by end,
+    name_audio      = case when t->>'name_audio' = 'drop' then d.name_audio      else k.name_audio end,
+    name_audio_mime = case when t->>'name_audio' = 'drop' then d.name_audio_mime else k.name_audio_mime end,
+    name_audio_at   = case when t->>'name_audio' = 'drop' then d.name_audio_at   else k.name_audio_at end,
+    headshot_location = case when coalesce(k.headshot_location,'') = '' then d.headshot_location else k.headshot_location end,
+    bio_location      = case when coalesce(k.bio_location,'') = ''      then d.bio_location      else k.bio_location end,
+    is_vendor       = k.is_vendor or d.is_vendor,
+    vendor_note     = concat_ws(E'\n', nullif(k.vendor_note,''), nullif(d.vendor_note,'')),
+    -- notes are never chosen between: both are kept
+    notes           = concat_ws(E'\n', nullif(k.notes,''), nullif(d.notes,''))
+  where id = p_keep;
+
+  insert into change_log (table_name, record_id, program_id, label, field, old_value, new_value, changed_by)
+  values ('speakers', p_keep, null,
+          (select full_name from speakers where id = p_keep), 'merged',
+          d.full_name || coalesce(' <' || nullif(d.email,'') || '>', '') || ' merged into ' || k.full_name,
+          (select full_name from speakers where id = p_keep) || ' — ' || moved ||
+            case when moved = 1 then ' program moved across' else ' programs moved across' end,
+          coalesce(nullif(auth.jwt() ->> 'email', ''), 'system'));
+
+  return jsonb_build_object('ok', true, 'kept', p_keep, 'programs_moved', moved);
+end $$;
+
+-- Supabase's default privileges grant every new function to anon as well
+-- as authenticated, so revoking from public alone would leave anon able to
+-- call this (and be told 'Not permitted'). Staff-only functions in this
+-- build are revoked from anon explicitly.
+revoke all on function public.merge_speakers(uuid, uuid, jsonb) from public, anon;
+grant execute on function public.merge_speakers(uuid, uuid, jsonb) to authenticated;

@@ -108,6 +108,17 @@ the name, firm or email, in any order, so "jenny doling" finds "Jenny L.
 Doling, Esq.". The cards are still there behind the **Table / Cards** toggle,
 remembered per browser like the season's Cards / Calendar.
 
+**Duplicates.** Adding a speaker to a program looks on the roster first — by
+email, then by name with titles, middle names and suffixes (Esq., J.D., Jr.)
+taken out — and if someone matches, asks rather than creating a second
+profile. For duplicates that already exist, **Merge duplicates** on the
+Speakers screen lists likely pairs and shows two profiles side by side: choose
+whose headshot, bio and contact details win, press Merge, confirm. Every
+booking of the merged-in profile moves to the one kept, with its deliverables,
+uploads and packet link; notes are kept from both; the merge is written to the
+change history. It is refused when both are booked on the same program, since
+one of those bookings would have to be deleted — remove it by hand first.
+
 ## Suggestions, and commenting on them
 
 The **Suggestions** tab is both the suggestion box and the build plan: anyone on

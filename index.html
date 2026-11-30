@@ -447,6 +447,20 @@
   .rt-email{font-size:.85rem;color:var(--muted);word-break:break-all}
   .rt-yes{color:var(--ok);font-weight:700}
   .rt-no{color:var(--faint)}
+  /* ---- duplicates (1.5) ---- */
+  .match-box{border:1px solid var(--warn);background:var(--warn-soft);border-radius:3px;
+    padding:.75rem .9rem;margin-top:.7rem}
+  .match-head{font-weight:600;color:var(--warn);margin:0 0 .5rem;font-size:.92rem}
+  .match-row{display:flex;justify-content:space-between;gap:.75rem;align-items:center;flex-wrap:wrap;
+    padding:.45rem 0;border-top:1px solid var(--rule)}
+  .match-row:first-of-type{border-top:none}
+  .match-why{color:var(--warn);font-weight:600}
+  .match-foot{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-top:.55rem}
+  table.mg td,table.mg th[scope=row]{vertical-align:top}
+  table.mg th[scope=row]{font-size:.8rem;color:var(--muted);white-space:nowrap;padding-right:1rem}
+  .mg-opt{display:flex;gap:.4rem;align-items:flex-start;cursor:pointer;word-break:break-word}
+  .mg-opt input{margin-top:.25rem;accent-color:var(--accent)}
+  .mg-progs{margin:0;padding-left:1.1rem;font-size:.85rem}
   /* ---- history ---- */
   .hist{display:flex;flex-direction:column}
   .hist-item{display:grid;grid-template-columns:6.5rem 1fr;gap:.2rem .9rem;padding:.55rem 0;
@@ -611,7 +625,8 @@ const FIELD_NAMES = {
      change history shows when a speaker sends something in. */
   headshot_at:"headshot", headshot_mime:"headshot format",
   name_audio_at:"name recording", bio:"biography", bio_short:"short biography",
-  bio_updated_by:"who wrote the bio", linkedin:"LinkedIn"
+  bio_updated_by:"who wrote the bio", linkedin:"LinkedIn", merged:"merged",
+  duration_minutes:"length (minutes)", is_vendor:"vendor", vendor_note:"vendor note"
 };
 
 const DAY = 86400000;
@@ -1796,11 +1811,11 @@ function chrome(inner){
     '<span class="today">' + esc(FMT_FULL.format(todayUTC())) + "<br>" +
     esc(session?.user?.email||"") + '</span><div class="btn-row">' +
     nav("programs-btn","Programs", view.name==="detail" ||
-        (view.name==="season" && !["roster","team","history","ideas","analytics","assign","suggestions"].includes(view.tab))) +
+        (view.name==="season" && !["roster","merge","team","history","ideas","analytics","assign","suggestions"].includes(view.tab))) +
     nav("ideas-btn","Ideas",     view.tab==="ideas") +
     nav("sugg-btn","Suggestions", view.tab==="suggestions") +
     nav("stats-btn","Analytics", view.tab==="analytics") +
-    nav("roster-btn","Speakers", view.tab==="roster") +
+    nav("roster-btn","Speakers", view.tab==="roster" || view.tab==="merge") +
     nav("assign-btn","Assignments", view.tab==="assign") +
     nav("team-btn","Team",       view.tab==="team") +
     '<button class="btn" id="signout">Sign out</button></div></div></header>' + inner +
@@ -1829,6 +1844,38 @@ function rosterMatches(s, q){
   if (!words.length) return true;
   const hay = " " + fold([s.full_name, s.firm, s.email].join(" ")) + " ";
   return words.every(w => hay.includes(w));
+}
+
+/* ---- is this someone we already have? (1.5) ----
+   Email first: an address is the one thing two people do not share. Then
+   the name with titles, suffixes and middle names taken out, so "Jenny L.
+   Doling, Esq." and "Jenny Doling" are recognised as one person, as are
+   "Hon. Pat Ellery" and "Pat Ellery". Suggestions only — a person decides. */
+const NAME_SUFFIX = /(^|[\s,])(esq|j\.?\s?d|jr|sr|ii|iii|iv|ph\.?\s?d|cpa|ll\.?\s?m|mba|cfp)\.?(?=[\s,]|$)/g;
+const NAME_PREFIX = /^(hon|honorable|judge|justice|dr|prof|professor|mr|mrs|ms|mx)$/;
+function nameKey(n){
+  const t = String(n||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+    .replace(NAME_SUFFIX, " ").replace(/['\u2019]/g,"").replace(/[^a-z]+/g," ").trim().split(" ")
+    .filter(Boolean);
+  while (t.length > 1 && NAME_PREFIX.test(t[0])) t.shift();
+  return t.length > 1 ? t[0] + " " + t[t.length-1] : (t[0] || "");
+}
+function speakerMatches(name, email, pool){
+  pool = pool || roster;
+  const e = String(email||"").trim().toLowerCase(), k = nameKey(name), out = [], seen = new Set();
+  if (e) pool.forEach(r => { if ((r.email||"").trim().toLowerCase() === e) { out.push({ s:r, why:"email" }); seen.add(r.id); } });
+  if (k) pool.forEach(r => { if (!seen.has(r.id) && nameKey(r.full_name) === k) { out.push({ s:r, why:"name" }); seen.add(r.id); } });
+  return out;
+}
+/* Every pair on the roster that looks like one person, for the merge screen. */
+function duplicatePairs(){
+  const pairs = [], key = (a,b) => a < b ? a+"|"+b : b+"|"+a, have = new Set();
+  roster.forEach((a, i) => roster.slice(i+1).forEach(b => {
+    const ea = (a.email||"").trim().toLowerCase(), eb = (b.email||"").trim().toLowerCase();
+    const why = (ea && ea === eb) ? "same email" : (nameKey(a.full_name) && nameKey(a.full_name) === nameKey(b.full_name) ? "same name" : "");
+    if (why && !have.has(key(a.id,b.id))) { have.add(key(a.id,b.id)); pairs.push({ a, b, why }); }
+  }));
+  return pairs;
 }
 
 const ROSTER_COLS = [
@@ -1928,7 +1975,7 @@ function renderRoster(){
       'autocomplete="off" style="font:inherit;font-size:.95rem;padding:.5rem .65rem;border:1px solid var(--rule-strong);' +
       'border-radius:3px;background:var(--surface-2);color:var(--ink);max-width:26rem;width:100%"></div>' +
       '<div class="seg" role="group" aria-label="How to show the roster">'+lay("table","Table")+lay("cards","Cards")+"</div>"+
-      '</div>' +
+      '<button class="btn" data-mergewith="">Merge duplicates</button></div>' +
     '<div class="cat-filter">'+catFilter+"</div>" +
     '<div class="cat-filter">'+typeFilter+clear+"</div>" +
     '<div class="form" style="margin:0 0 1.25rem;flex-direction:row;gap:.5rem;align-items:flex-end;flex-wrap:wrap">' +
@@ -2012,7 +2059,8 @@ function renderSpeaker(){
 
   return chrome(
     '<button class="back" data-roster>← All speakers</button>' +
-    '<div class="detail-head"><h2>'+esc(s.full_name)+
+    '<div class="detail-head"><p class="d-date"><span>Speaker profile</span>'+
+      '<button class="mini" data-mergewith="'+esc(s.id)+'">Merge with another profile…</button></p><h2>'+esc(s.full_name)+
       (s.name_audio_at ? ' <button class="btn" data-hear="'+s.id+
         '" style="vertical-align:middle;margin-left:.5rem">▸ Hear their name</button>' : "")+"</h2>" +
       '<p class="desc">'+ hist.length + (hist.length===1?" program":" programs") +
@@ -2508,6 +2556,7 @@ function renderSeason(){
   if (view.tab==="analytics") return renderAnalytics();
   if (view.tab==="runsheet") return renderRunSheet();
   if (view.tab==="roster") return view.speakerId ? renderSpeaker() : renderRoster();
+  if (view.tab==="merge") return renderMerge();
   if (view.tab==="history") return chrome(historyPanel(null));
 
   const live = programs.filter(p => !p.archived);
@@ -2766,12 +2815,23 @@ function renderDetail(){
       "</div></div>";
   }).join("") : '<p class="empty-note">No speakers named. Every downstream deadline — agreement, bio, headshot, outline, marketing — depends on this.</p>';
 
+  const am = view.addMatch && view.addMatch.programId === p.id ? view.addMatch : null;
   const addRow = '<div class="add-row"><div class="field">'+
     '<label class="field-label" for="add-sp">Add speaker</label>'+
-    '<input type="text" id="add-sp" list="roster-list" placeholder="Type a name — existing or new">'+
+    '<input type="text" id="add-sp" list="roster-list" placeholder="Type a name — existing or new" value="'+esc(am ? am.name : "")+'">'+
     '<datalist id="roster-list">'+roster.map(r=>'<option value="'+esc(r.full_name)+'"></option>').join("")+
     "</datalist></div>"+
-    '<button class="btn" id="add-sp-btn" data-program="'+p.id+'">Add</button></div>';
+    '<div class="field" style="min-width:12rem;flex:.7"><label class="field-label" for="add-sp-email">Email (if you have it)</label>'+
+    '<input type="email" id="add-sp-email" placeholder="Checked against the roster" value="'+esc(am ? am.email : "")+'"></div>'+
+    '<button class="btn" id="add-sp-btn" data-program="'+p.id+'">Add</button></div>'+
+    (am ? '<div class="match-box" role="alert"><p class="match-head">Is this someone already on the roster?</p>'+
+      am.matches.map(m => { const n = historyFor(m.s.id).length;
+        return '<div class="match-row"><div><b>'+esc(m.s.full_name)+'</b>'+
+          '<div class="sp-meta">'+esc([m.s.email, m.s.firm, n+(n===1?" program":" programs")].filter(Boolean).join(" · "))+
+          ' · <span class="match-why">same '+esc(m.why)+'</span></div></div>'+
+          '<button class="btn primary" data-usematch="'+esc(m.s.id)+'">Add '+esc(m.s.full_name.split(/[ ,]/)[0])+' from the roster</button></div>'; }).join("")+
+      '<div class="match-foot"><button class="btn" data-addnew="'+p.id+'">No — add “'+esc(am.name)+'” as someone new</button>'+
+      '<button class="mini" data-addcancel="1">Cancel</button></div></div>' : "");
 
   const speakersPanel='<section class="panel"><p class="panel-head"><span>Speakers</span><span>'+
     p.program_speakers.length+" on record</span></p>"+spRows+addRow+
@@ -2971,6 +3031,7 @@ function historyPanel(programId){
     let what;
     if (h.field==="added")        what='<span class="f">Added</span> '+esc(h.new_value||h.label);
     else if (h.field==="removed") what='<span class="f">Removed</span> '+esc(h.old_value||h.label);
+    else if (h.field==="merged")  what='<span class="f">Merged</span> '+esc(h.old_value||"")+" → "+esc(h.new_value||"");
     else what = esc(h.label)+' — <span class="f">'+esc(f)+"</span> "+
       (h.old_value?'<span class="old">'+esc(trunc(h.old_value))+"</span> → ":"set to ")+
       esc(trunc(h.new_value)||"empty");
@@ -3092,17 +3153,33 @@ async function saveSpeaker(speakerId, psId){
   });
 }
 
-async function addSpeaker(programId){
-  const name=val("add-sp");
-  if (!name) { toast("Type a name first", true); return; }
+/* Adding a speaker looks on the roster first (1.5). An exact name is used
+   as before. Otherwise, if the email or the name (without middle names and
+   suffixes) matches someone, the choice is offered rather than a second
+   profile quietly created. `opts.useId` picks a match; `opts.forceNew`
+   says "this really is someone new". */
+async function addSpeaker(programId, opts){
+  opts = opts || {};
+  const name=val("add-sp"), email=val("add-sp-email").toLowerCase();
+  if (!name && !opts.useId) { toast("Type a name first", true); return; }
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("That email doesn't look right", true); return; }
   const p = programs.find(x=>x.id===programId);
-  if (p.program_speakers.some(ps=>(ps.speakers?.full_name||"").toLowerCase()===name.toLowerCase())){
+  if (!p) return;
+  const onProgram = sid => p.program_speakers.some(ps => ps.speakers?.id === sid);
+  let hit = opts.useId ? roster.find(r => r.id === opts.useId)
+          : roster.find(r=>r.full_name.toLowerCase()===name.toLowerCase());
+  if (!hit && !opts.forceNew) {
+    const m = speakerMatches(name, email);
+    if (m.length) { view = { ...view, addMatch:{ programId, name, email, matches:m } }; render(); return; }
+  }
+  if (hit && onProgram(hit.id)) { toast(hit.full_name+" is already on this program", true); return; }
+  if (!hit && p.program_speakers.some(ps=>(ps.speakers?.full_name||"").toLowerCase()===name.toLowerCase())){
     toast(name+" is already on this program", true); return;
   }
+  view = { ...view, addMatch:null };
   await mutate(async ()=>{
-    let hit = roster.find(r=>r.full_name.toLowerCase()===name.toLowerCase());
     if (!hit){
-      const ins = await sb.from("speakers").insert({ full_name:name }).select("id, full_name").single();
+      const ins = await sb.from("speakers").insert({ full_name:name, email }).select("id, full_name").single();
       if (ins.error) return ins;
       hit = ins.data;
     }
@@ -3111,6 +3188,111 @@ async function addSpeaker(programId){
       confirmation: "invited", sort_order: p.program_speakers.length
     });
   }, "Speaker added with package items");
+}
+
+/* ---- the merge screen (1.5) ---- */
+const MERGE_FIELDS = [
+  { id:"full_name", label:"Name" }, { id:"email", label:"Email" }, { id:"phone", label:"Phone" },
+  { id:"firm", label:"Firm" }, { id:"preferred_title", label:"Title" }, { id:"address", label:"Address" },
+  { id:"pronunciation", label:"Pronunciation" }, { id:"speaker_type", label:"Type", show:typeLabel },
+  { id:"linkedin", label:"LinkedIn", from:"bios" },
+  { id:"headshot", label:"Headshot", from:"bios", show:(v,b)=> b && b.headshot_at
+      ? "on file · "+FMT_LOG.format(new Date(b.headshot_at))+(b.headshot_mime ? " · "+b.headshot_mime.replace("image/","") : "") : "" },
+  { id:"bio", label:"Biography", from:"bios", show:(v,b)=> b && ((b.bio||"").trim()||(b.bio_short||"").trim())
+      ? words(b.bio_short)+"w short, "+words(b.bio)+"w full — “"+trunc((b.bio_short||b.bio||"").trim())+"”" : "" },
+  { id:"name_audio", label:"Name recording", show:(v,b,s)=> s && s.name_audio_at ? "recorded "+FMT_LOG.format(new Date(s.name_audio_at)) : "" }
+];
+const mergeValue = (f, s) => {
+  const b = bios[s.id] || {};
+  const raw = f.from === "bios" ? b[f.id] : s[f.id];
+  return f.show ? f.show(raw, b, s) : (raw || "");
+};
+/* Whose value wins, before anyone touches a radio: the kept profile's,
+   unless it has nothing there and the other one does. */
+function mergeDefaults(a, b){
+  const t = {};
+  MERGE_FIELDS.forEach(f => { t[f.id] = (!mergeValue(f,a) && mergeValue(f,b)) ? "drop" : "keep"; });
+  return t;
+}
+const mergeClash = (a, b) => programs.filter(p =>
+  p.program_speakers.some(ps => ps.speakers?.id === a.id) &&
+  p.program_speakers.some(ps => ps.speakers?.id === b.id));
+
+function renderMerge(){
+  const a = roster.find(r => r.id === view.mergeA), b = roster.find(r => r.id === view.mergeB);
+  const pick = (side, cur) => '<select class="conf" data-mergepick="'+side+'" aria-label="'+
+    (side==="a"?"Profile to keep":"Profile to merge in")+'"><option value="">— choose —</option>'+
+    roster.map(r => '<option value="'+esc(r.id)+'"'+(r.id===cur?" selected":"")+">"+esc(r.full_name)+
+      (r.email ? " · "+esc(r.email) : "")+"</option>").join("")+"</select>";
+  const pairs = duplicatePairs();
+  const suggest = pairs.length
+    ? '<section class="panel"><p class="panel-head"><span>Possible duplicates</span><span>'+pairs.length+
+      "</span></p>"+pairs.map(x => '<div class="sp-row"><div><b>'+esc(x.a.full_name)+"</b> and <b>"+
+        esc(x.b.full_name)+'</b><div class="sp-meta">'+esc(x.why)+"</div></div>"+
+        '<button class="btn" data-mergepair="'+esc(x.a.id+"|"+x.b.id)+'">Compare</button></div>').join("")+"</section>"
+    : '<p class="sub" style="color:var(--faint)">Nobody on the roster shares an email or a name.</p>';
+
+  let compare = "";
+  if (a && b && a.id !== b.id) {
+    const take = view.mergeTake || (view.mergeTake = mergeDefaults(a, b));
+    const ha = historyFor(a.id), hb = historyFor(b.id), clash = mergeClash(a, b);
+    const cell = (f, s, side) => { const v = mergeValue(f, s);
+      return '<td><label class="mg-opt"><input type="radio" name="mg-'+f.id+'" data-mtake="'+f.id+"|"+side+'"'+
+        (take[f.id]===side ? " checked" : "")+'> '+(v ? esc(v) : '<span class="rt-no">—</span>')+"</label></td>"; };
+    const progList = h => h.length ? h.map(({p}) => "<li>"+esc(FMT_YEAR.format(parseISO(p.event_date)))+" · "+
+      esc(p.title)+"</li>").join("") : "<li class=\"rt-no\">none</li>";
+    compare = '<section class="panel" id="merge-compare"><p class="panel-head"><span>Side by side</span>'+
+      '<button class="mini" id="merge-swap">Keep the other one instead</button></p>'+
+      '<div class="dk-scroll"><table class="dk mg"><thead><tr><th></th>'+
+      '<th>Keep: '+esc(a.full_name)+'</th><th>Merge in: '+esc(b.full_name)+"</th></tr></thead><tbody>"+
+      MERGE_FIELDS.map(f => '<tr><th scope="row">'+esc(f.label)+"</th>"+cell(f,a,"keep")+cell(f,b,"drop")+"</tr>").join("")+
+      '<tr><th scope="row">Programs</th><td><ul class="mg-progs">'+progList(ha)+'</ul></td><td><ul class="mg-progs">'+
+        progList(hb)+"</ul></td></tr></tbody></table></div>"+
+      '<p class="sub" style="margin:.8rem 0">Both program histories are kept: all '+(ha.length+hb.length)+
+      (ha.length+hb.length===1?" program":" programs")+" will belong to the profile you keep, with their "+
+      "deliverables, uploads and packet links. Notes from both are kept. Topic tags are combined.</p>"+
+      (clash.length
+        ? '<div class="stats-prompt" role="alert"><span><b>Both are booked on '+esc(clash.map(p=>p.title).join(", "))+
+          ".</b> Remove one of those bookings from the program first; merging would otherwise have to delete one.</span></div>"
+        : '<div class="form-actions"><button class="btn primary" id="merge-go">Merge '+esc(b.full_name)+" into "+
+          esc(a.full_name)+"</button></div>")+
+      "</section>";
+  } else if (a && b) {
+    compare = '<p class="empty-note">Choose two different people.</p>';
+  }
+
+  return chrome('<button class="back" data-roster>← All speakers</button>'+
+    '<h2 style="font-size:1.4rem;margin:0 0 .3rem">Merge duplicate speakers</h2>'+
+    '<p class="sub" style="color:var(--muted);margin:0 0 1.1rem;max-width:66ch">Pick the two profiles that are one '+
+    "person, choose whose headshot, bio and contact details win, and merge. Nothing changes until you press "+
+    "Merge and confirm. The merge is written to the change history.</p>"+
+    '<section class="panel"><div class="form-row">'+
+      '<div class="field"><span class="field-label">Keep</span>'+pick("a", view.mergeA)+"</div>"+
+      '<div class="field"><span class="field-label">Merge in, then remove</span>'+pick("b", view.mergeB)+"</div>"+
+    "</div></section>"+compare+suggest);
+}
+
+async function runMerge(){
+  const a = roster.find(r => r.id === view.mergeA), b = roster.find(r => r.id === view.mergeB);
+  if (!a || !b || a.id === b.id) return;
+  const take = view.mergeTake || mergeDefaults(a, b);
+  const winners = MERGE_FIELDS.filter(f => take[f.id] === "drop").map(f => f.label.toLowerCase());
+  if (!confirm("Merge "+b.full_name+" into "+a.full_name+"?\n\n"+
+      (winners.length ? "Taken from "+b.full_name+": "+winners.join(", ")+".\n" : "")+
+      "Every program of "+b.full_name+" moves across and that profile is removed. This cannot be undone from the app."))
+    return;
+  if (busy) return;
+  busy = true; toast("Merging…");
+  try {
+    const { data, error } = await sb.rpc("merge_speakers", { p_keep: a.id, p_drop: b.id, p_take: take });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || "That did not merge");
+    await loadData();
+    view = { ...view, tab:"roster", speakerId:a.id, mergeA:null, mergeB:null, mergeTake:null };
+    toast("Merged — "+(data.programs_moved||0)+((data.programs_moved===1)?" program":" programs")+" moved across");
+  } catch (e) {
+    toast("Not merged — "+(e.message||e), true);
+  } finally { busy = false; render(); }
 }
 
 /* ================= events ================= */
@@ -3268,6 +3450,27 @@ function wire(){
 
   document.getElementById("add-sp-btn")?.addEventListener("click",()=>
     addSpeaker(document.getElementById("add-sp-btn").getAttribute("data-program")));
+  on("[data-usematch]","click",el=>addSpeaker(view.id, { useId: el.getAttribute("data-usematch") }));
+  on("[data-addnew]","click",el=>addSpeaker(el.getAttribute("data-addnew"), { forceNew:true }));
+  on("[data-addcancel]","click",()=>{ view={ ...view, addMatch:null }; render(); });
+  on("[data-mergewith]","click",el=>{
+    view={ ...view, name:"season", tab:"merge", speakerId:null,
+           mergeA: el.getAttribute("data-mergewith") || null, mergeB:null, mergeTake:null };
+    render(); window.scrollTo(0,0); });
+  on("[data-mergepick]","change",el=>{
+    const side = el.getAttribute("data-mergepick")==="a" ? "mergeA" : "mergeB";
+    view={ ...view, [side]: el.value || null, mergeTake:null }; render(); });
+  on("[data-mergepair]","click",el=>{
+    const [a,b] = (el.getAttribute("data-mergepair")||"").split("|");
+    /* Keep whichever has more programs behind it; it is usually the older record. */
+    const swap = historyFor(b).length > historyFor(a).length;
+    view={ ...view, mergeA: swap ? b : a, mergeB: swap ? a : b, mergeTake:null }; render(); });
+  on("[data-mtake]","change",el=>{
+    const [f,side] = (el.getAttribute("data-mtake")||"").split("|");
+    view.mergeTake = { ...(view.mergeTake||{}), [f]: side }; });
+  document.getElementById("merge-swap")?.addEventListener("click",()=>{
+    view={ ...view, mergeA:view.mergeB, mergeB:view.mergeA, mergeTake:null }; render(); });
+  document.getElementById("merge-go")?.addEventListener("click", runMerge);
   document.getElementById("add-sp")?.addEventListener("keydown",e=>{
     if (e.key==="Enter"){ e.preventDefault();
       addSpeaker(document.getElementById("add-sp-btn").getAttribute("data-program")); } });
