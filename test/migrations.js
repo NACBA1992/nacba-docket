@@ -175,6 +175,23 @@ try {
      /^Robin Sample <robin@example.org> merged into Robin Q. Sample, Esq.\|Robin Sample — 1 program moved across\|coord@example.org$/.test(
        one(`select old_value||'|'||new_value||'|'||changed_by from change_log where field='merged'`)));
 
+  /* ---------------- 1.6 headshots: the database half of the HEIC fix ---------------- */
+  console.log('\n1.6 headshots, checked by the database with the real fixtures:');
+  const fx=f=>require('fs').readFileSync(require('path').join(__dirname,'fixtures',f));
+  const save=(bytes,mime)=>one(`select speaker_save_headshot('tok_aaaaaaaaaaaaaaaaaaaaaaaa','${mime}',
+      encode(decode('${bytes.toString('hex')}','hex'),'base64'))`,'anon');
+  const heic=save(fx('photo.heic'),'image/jpeg');
+  ok('the iPhone photo, labelled image/jpeg as Safari does, is refused', /"ok": false/.test(heic), heic);
+  ok('and the speaker is told it is an iPhone photo', /HEIC|iPhone/i.test(heic), heic);
+  const jpg=save(fx('real.jpg'),'image/jpeg');
+  ok('a real JPEG is accepted', /"ok": true/.test(jpg), jpg);
+  ok('stored exactly as sent, not resized or re-encoded',
+     one(`select octet_length(headshot) from speakers where id='00000000-0000-0000-0000-0000000000b1'`)===String(fx('real.jpg').length));
+  const cut=fx('real.jpg').subarray(0, fx('real.jpg').length-200);
+  ok('a JPEG cut off mid-upload is refused', /"ok": false/.test(save(cut,'image/jpeg')));
+  ok('a PNG labelled JPEG is stored as the PNG it is',
+     (save(fx('real.png'),'image/jpeg'), one(`select headshot_mime from speakers where id='00000000-0000-0000-0000-0000000000b1'`)==='image/png'));
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

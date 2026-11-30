@@ -265,3 +265,14 @@ call is made by looking, a No at the confirm writes nothing, and a Yes sends
 `merge_speakers` the choices exactly as clicked. What the database then does
 with them — bookings moved, uploads kept, the same-program refusal, the log
 line — is checked for real in `migrations.js`.
+
+1.6, headshots (in `migrations.js`). The HEIC fix has two halves: the
+packet converts in the browser (`bio.js`, `convert.js`), and
+`speaker_save_headshot()` checks the bytes itself so the guarantee holds
+whatever the browser does. Only the first half was ever tested. The
+database half is now run with the real fixtures: `photo.heic` labelled
+`image/jpeg` (what Safari does) is refused with a message naming an iPhone
+photo; `real.jpg` is stored byte-for-byte; a JPEG cut short is refused; a
+PNG labelled JPEG is stored as PNG. Downscaling large images was asked for
+only if it did not conflict with the README's "nothing is resized" rule —
+it does, so it was not added.
