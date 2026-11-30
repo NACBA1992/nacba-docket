@@ -898,7 +898,7 @@ const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">
 const val = id => (document.getElementById(id)?.value ?? "").trim();
 
 let session=null, programs=[], roster=[], history=[], links={}, uploads={},
-    categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, roleDefaults=[], sigs={}, busy=false;
+    categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, roleDefaults=[], sigs={}, vendorCols=false, busy=false;
 let view = { name:"season", tab:"dashboard", id:null, edit:false, editSpeaker:null,
   creating:false, cat:null, speakerId:null, q:"", stype:null, editRoster:false,
   istatus:null, editIdea:null, editStats:false };
@@ -1026,6 +1026,7 @@ async function loadData() {
     scope: dt[t.item] && ["speaker","program"].includes(dt[t.item].scope) ? dt[t.item].scope : t.scope,
     updatedBy: dt[t.item] ? dt[t.item].updated_by : "" }));
   const vend = {};
+  vendorCols = !!(vRes && !vRes.error);
   (vRes && !vRes.error ? (vRes.data||[]) : []).forEach(r => { vend[r.id] = r; });
   roster.forEach(r => { r.is_vendor = !!(vend[r.id] && vend[r.id].is_vendor);
                         r.vendor_note = (vend[r.id] && vend[r.id].vendor_note) || ""; });
@@ -1344,7 +1345,8 @@ async function saveRosterSpeaker(id){
     email: val("rs-email"), phone: val("rs-phone"), address: val("rs-addr"),
     pronunciation: val("rs-say"), headshot_location: val("rs-head"),
     bio_location: val("rs-bio"), notes: val("rs-notes"),
-    speaker_type: val("rs-type") || null
+    speaker_type: val("rs-type") || null,
+    ...(vendorCols ? { is_vendor: !!document.getElementById("rs-vendor")?.checked, vendor_note: val("rs-vnote") } : {})
   }).eq("id", id));
 }
 
@@ -2327,11 +2329,12 @@ function chrome(inner){
     esc(session?.user?.email||"") + '</span><div class="btn-row">' +
     nav("dash-btn","Dashboard", view.name==="season" && view.tab==="dashboard") +
     nav("programs-btn","Programs", view.name==="detail" ||
-        (view.name==="season" && !["dashboard","roster","merge","import","team","history","ideas","analytics","defaults","assign","suggestions"].includes(view.tab))) +
+        (view.name==="season" && !["dashboard","roster","merge","import","vendors","team","history","ideas","analytics","defaults","assign","suggestions"].includes(view.tab))) +
     nav("ideas-btn","Ideas",     view.tab==="ideas") +
     nav("sugg-btn","Suggestions", view.tab==="suggestions") +
     nav("stats-btn","Analytics", view.tab==="analytics") +
     nav("roster-btn","Speakers", ["roster","merge","import"].includes(view.tab)) +
+    nav("vendors-btn","Vendors", view.tab==="vendors") +
     nav("assign-btn","Assignments", view.tab==="assign" || view.tab==="defaults") +
     nav("team-btn","Team",       view.tab==="team") +
     '<button class="btn" id="signout">Sign out</button></div></div></header>' + inner +
@@ -2628,6 +2631,12 @@ function rosterSpeakerForm(s){
       f("rs-bio","Bio location",s.bio_location) + "</div>" +
     '<div class="field"><label class="field-label" for="rs-notes">Notes</label>' +
     '<textarea id="rs-notes" placeholder="Anything staff should know">'+esc(s.notes||"")+"</textarea></div>" +
+    (vendorCols ? '<div class="form-row"><label class="field-label" style="display:flex;align-items:center;gap:.5rem;'+
+      'text-transform:none;font-size:.92rem;color:var(--ink);cursor:pointer">'+
+      '<input type="checkbox" id="rs-vendor"'+(s.is_vendor?" checked":"")+' style="width:15px;height:15px;accent-color:var(--accent)">'+
+      "A vendor contact (Bonanza Week, sponsored programs)</label>"+
+      '<div class="field"><label class="field-label" for="rs-vnote">Vendor note</label>'+
+      '<input type="text" id="rs-vnote" value="'+esc(s.vendor_note||"")+'" placeholder="Product, which Bonanza Week, anything worth knowing"></div></div>' : "") +
     '<div class="form-actions"><button class="btn primary" id="rs-save" data-sp="'+s.id+
       '">Save</button><button class="btn" id="rs-cancel">Cancel</button>' +
       (historyFor(s.id).length === 0
@@ -3317,6 +3326,7 @@ function renderSeason(){
   if (view.tab==="roster") return view.speakerId ? renderSpeaker() : renderRoster();
   if (view.tab==="merge") return renderMerge();
   if (view.tab==="import") return renderImport();
+  if (view.tab==="vendors") return renderVendors();
   if (view.tab==="history") return chrome(historyPanel(null));
 
   const live = programs.filter(p => !p.archived);
@@ -4029,6 +4039,66 @@ function markNotNeeded(ids, what){
 const markNeeded = id => mutate(() => sb.from("deliverables")
   .update({ not_needed:false, not_needed_reason:"" }).eq("id", id), "Needed again");
 
+/* ---- vendors (3.5) ----
+   Deliberately narrow: a flag and a note on the person, and this list.
+   Built on the existing `vendor` program kind (Sponsored Webinar / Vendor
+   Program): anyone who has presented one is offered for the list. Not a
+   contact system — a vendor is still a row on the speaker roster. */
+const vendorPrograms = sid => historyFor(sid).filter(h => h.p.kind === "vendor");
+function renderVendors(){
+  const flagged = roster.filter(r => r.is_vendor)
+    .sort((a,b) => fold(a.firm||a.full_name) < fold(b.firm||b.full_name) ? -1 : 1);
+  const suggest = roster.filter(r => !r.is_vendor && vendorPrograms(r.id).length);
+  const row = r => { const vp = vendorPrograms(r.id), last = vp[0];
+    return "<tr><td><b>"+esc(r.firm || "—")+'</b><div class="sp-meta">'+esc(r.vendor_note||"")+"</div></td>"+
+      '<td><button class="rt-open" data-speaker="'+esc(r.id)+'">'+esc(r.full_name)+"</button></td>"+
+      '<td class="rt-email">'+(r.email ? '<a href="mailto:'+esc(r.email)+'">'+esc(r.email)+"</a>" : '<span class="rt-no">—</span>')+
+        (r.phone ? '<div class="sp-meta">'+esc(r.phone)+"</div>" : "")+"</td>"+
+      '<td class="c-by">'+(vp.length ? vp.length+(vp.length===1?" sponsored program":" sponsored programs")+
+        '<div class="sp-meta">last '+esc(FMT_YEAR.format(parseISO(last.p.event_date)))+"</div>" : "none yet")+"</td>"+
+      '<td><button class="mini" data-vendoff="'+esc(r.id)+'">Remove from vendors</button></td></tr>'; };
+  return chrome('<button class="back" data-back>← All programs</button>'+
+    '<h2 style="font-size:1.4rem;margin:0 0 .3rem">Vendors</h2>'+
+    '<p class="sub" style="color:var(--muted);margin:0 0 1.1rem;max-width:66ch">The vendor contacts for Bonanza Week and '+
+    "sponsored programs. A vendor is a person on the roster with the vendor flag; their company is their firm. "+
+    "This is a list, not a contact system.</p>"+
+    '<section class="panel" id="vendor-list"><div class="dash-head"><h2 class="dash-h">On the list</h2>'+
+      '<span class="sp-meta">'+flagged.length+(flagged.length===1?" vendor":" vendors")+"</span><span class=\"spacer\"></span>"+
+      (flagged.length ? '<button class="mini" id="vend-copy">Copy emails</button><button class="mini" id="vend-csv">Download .csv</button>' : "")+
+    "</div>"+
+    (flagged.length ? '<div class="dk-scroll"><table class="dk rt"><thead><tr><th>Company</th><th>Contact</th><th>Email</th><th>Sponsored programs</th><th></th></tr></thead><tbody>'+
+      flagged.map(row).join("")+"</tbody></table></div>" : '<p class="sub" style="margin:0">Nobody is flagged as a vendor yet.</p>')+
+    '<div class="add-row"><div class="field"><label class="field-label" for="vend-name">Add a vendor contact</label>'+
+      '<input type="text" id="vend-name" placeholder="Their name"></div>'+
+      '<div class="field"><label class="field-label" for="vend-firm">Company</label><input type="text" id="vend-firm"></div>'+
+      '<div class="field"><label class="field-label" for="vend-email">Email</label><input type="email" id="vend-email"></div>'+
+      '<button class="btn" id="vend-add">Add</button></div></section>'+
+    (suggest.length ? '<section class="panel" id="vendor-suggest"><p class="panel-head"><span>Presented a sponsored program, not on the list</span><span>'+
+      suggest.length+"</span></p>"+suggest.map(r => '<div class="sp-row"><div><b>'+esc(r.full_name)+"</b>"+
+        '<div class="sp-meta">'+esc([r.firm, vendorPrograms(r.id).map(h=>h.p.title).join(", ")].filter(Boolean).join(" · "))+"</div></div>"+
+        '<button class="btn" data-vendon="'+esc(r.id)+'">Add to vendors</button></div>').join("")+"</section>" : ""));
+}
+const setVendor = (id, on) => mutate(() => sb.from("speakers").update({ is_vendor: !!on }).eq("id", id),
+  on ? "Added to vendors" : "Removed from vendors");
+async function addVendor(){
+  const name = val("vend-name"), firm = val("vend-firm"), email = val("vend-email").toLowerCase();
+  if (!name) { toast("A name is required", true); return; }
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("That email doesn't look right", true); return; }
+  /* Someone already on the roster is flagged, not created twice (1.5). */
+  const hit = roster.find(r => r.full_name.toLowerCase() === name.toLowerCase()) || speakerMatches(name, email)[0]?.s;
+  if (hit) {
+    if (hit.is_vendor) { toast(hit.full_name+" is already on the list", true); return; }
+    if (!confirm(hit.full_name+" is already on the roster"+(hit.firm?" ("+hit.firm+")":"")+".\n\nAdd them to the vendors?")) return;
+    return setVendor(hit.id, true);
+  }
+  await mutate(() => sb.from("speakers").insert({ full_name:name, firm, email, is_vendor:true }), name+" added to vendors");
+}
+const vendorCsv = () => {
+  const q = v => '"' + String(v||"").replace(/"/g,'""') + '"';
+  return ["Company,Contact,Email,Phone,Note,Sponsored programs"].concat(roster.filter(r => r.is_vendor).map(r =>
+    [r.firm, r.full_name, r.email, r.phone, r.vendor_note, vendorPrograms(r.id).length].map(q).join(","))).join("\r\n") + "\r\n";
+};
+
 /* ---- importing from past programs (3.3) ----
    A preview of every proposed copy, ticked by default where it can be
    copied, and nothing happens until someone presses Copy and confirms.
@@ -4438,6 +4508,20 @@ function wire(){
     view={ ...view, mergeA:view.mergeB, mergeB:view.mergeA, mergeTake:null }; render(); });
   document.getElementById("merge-go")?.addEventListener("click", runMerge);
   document.getElementById("imp-open")?.addEventListener("click", openImport);
+  document.getElementById("vendors-btn")?.addEventListener("click", ()=>{
+    view={ name:"season", tab:"vendors", id:null, speakerId:null, q:"", cat:null, stype:null,
+           edit:false, editSpeaker:null, editRoster:false, creating:false };
+    render(); window.scrollTo(0,0); });
+  document.getElementById("vend-add")?.addEventListener("click", addVendor);
+  on("[data-vendon]","click",el=>setVendor(el.getAttribute("data-vendon"), true));
+  on("[data-vendoff]","click",el=>{ if (confirm("Take them off the vendors list? They stay on the roster."))
+    setVendor(el.getAttribute("data-vendoff"), false); });
+  document.getElementById("vend-copy")?.addEventListener("click", async ()=>{
+    const t = roster.filter(r => r.is_vendor && r.email).map(r => r.email).join("; ");
+    try { await navigator.clipboard.writeText(t); toast("Vendor emails copied"); }
+    catch (e) { window.prompt("Copy these addresses:", t); } });
+  document.getElementById("vend-csv")?.addEventListener("click", ()=>{
+    saveBlob(new Blob([vendorCsv()], { type:"text/csv;charset=utf-8" }), "nacba-vendors.csv"); toast("Vendor list saved"); });
   document.getElementById("imp-go")?.addEventListener("click", runImport);
   on("[data-imp]","change",el=>{ if (!importState) return;
     importState.sel[el.getAttribute("data-imp")] = !!el.checked; render(); });

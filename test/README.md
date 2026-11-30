@@ -398,3 +398,11 @@ table byte offsets, which a viewer like Acrobat refuses if they are off.
 Node's, the agreement ticks for that program only, anonymous visitors can
 neither read nor forge a signature, and staff can read but not edit or
 delete one.
+
+    node test/vendors.js
+
+3.5, vendors. Checks the list is built on the existing `vendor` program
+type (a sponsored-program presenter is offered, a regular speaker is not),
+that adding a vendor already on the roster flags them rather than creating
+a second profile, that removing a vendor never deletes the person, and that
+the flag is not offered against a database without the column.

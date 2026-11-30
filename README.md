@@ -246,6 +246,16 @@ No name or address is written into the code. While nothing is set, the
 screen offers the defaults agreed on the 20 November 2026 call, matched to the
 Team list by first name, and writes them only when someone presses the button.
 
+## Vendors
+
+Deliberately narrow: a **vendor** flag and a short note on the person, and a
+**Vendors** list for the Bonanza Week vendors and sponsored programs. It is
+not a contact system — a vendor is a row on the speaker roster, their company
+is their firm. It builds on the existing `vendor` program type (Sponsored
+Webinar / Vendor Program): anyone who has presented one and is not flagged is
+offered for the list. The list copies every email in one go or saves a .csv
+(generated in the browser; `.csv` files are git-ignored).
+
 ## Suggestions, and commenting on them
 
 The **Suggestions** tab is both the suggestion box and the build plan: anyone on
