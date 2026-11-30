@@ -203,9 +203,19 @@ Edge Function to mint signed upload URLs, which needs deploy access this project
 does not have. A 10 MB per-file cap keeps the database well inside the free tier.
 If volume ever justifies it, the table is the migration source.
 
-Uploading does **not** mark a deliverable received. The speaker's page shows "you
-sent this"; staff tick the box after reviewing. Those are different facts and the
-system keeps them apart.
+**Uploading marks a deliverable received.** This changed in November 2026; it
+used to be that staff ticked the box after reviewing. Now a file arriving from
+the packet page ticks the matching box itself (a trigger on `speaker_uploads`),
+and a headshot or bio arriving on the speaker's profile ticks it on every
+booking that has not happened yet. Received items leave **Needs attention**.
+Reviewing is kept as a separate, optional **Reviewed** tick for staff, stamped
+with who and when. `deliverables.received_via` records how a box was ticked —
+`upload`, `profile`, `signature` or `staff`. A file of kind "something else"
+proves nothing on its own and ticks nothing.
+
+Files that arrived before the change still count as received on screen, because
+the app reads the evidence as well as the box; the program page offers a
+one-click **Record them as received** to bring the database into line.
 
 Staff see arrivals under "What speakers have sent" on the program page and download
 one file at a time via `upload_bytes(id)`. List queries never carry the bytes.
@@ -230,11 +240,12 @@ otherwise be pulled down on every page load; `headshot_at` is the presence flag 
 costs nothing. The bytes come down one speaker at a time, only when asked for.
 
 **The panel** on the program page reads all three and shows them per speaker, with
-what arrived, when, and whether anyone ticked the box for it. Two states are worth
+what arrived, when, and whether anyone has reviewed it. Two states are worth
 knowing:
 
-- **unticked** — it is in the portal and nobody has marked it received. The §2.1
-  grid shows a small ▸ beside the same box.
+- **sent before receipts were automatic** — it is in the portal from before the
+  November 2026 change and its box was never ticked. It counts as received; the
+  §2.1 grid shows a small ▸ beside the box until someone records it.
 - **ticked — nothing in the portal** — the box is ticked but nothing was ever sent
   here. Usually it came by email. Not an error; just not something this app can show
   you.
@@ -257,7 +268,9 @@ re-encoded on the way in or out, so it is as high-resolution as what they upload
 **The season inbox** lists everything that has arrived since you last cleared it,
 newest first, with the same buttons. "Mark all as seen" is per person and kept in
 your browser, not the database: it is one coordinator's reading position, and
-writing it to the database would mean a write on every page view.
+writing it to the database would mean a write on every page view. Opening a
+program's page also counts as having seen its submissions, so that program drops
+out of the count; the NEW badges stay on its page for the rest of that visit.
 
 ### Email alerts are not built, and why
 

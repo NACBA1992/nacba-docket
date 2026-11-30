@@ -97,7 +97,17 @@ function app(){
 
 function installDom(href){
   global.__a=app();
-  global.document={getElementById:i=>(st[i]=st[i]||mkEl(i)),querySelectorAll:()=>[],
+  // getElementById hands back the element the page rendered with that id,
+  // carrying its real attributes (data-*, value, checked), and keeps any
+  // value a test has typed into it.
+  const byId=i=>{
+    const el=(st[i]=st[i]||mkEl(i));
+    const t=new RegExp('<[a-zA-Z][^>]*\\sid="'+i.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'"[^>]*>').exec(global.__a.innerHTML);
+    if(t){ const a=attrsOf(t[0]); el.getAttribute=k=>k in a?a[k]:null;
+      if(!el.__typed){ if(a.value!==undefined) el.value=a.value; el.checked='checked' in a; } }
+    return el;
+  };
+  global.document={getElementById:byId,querySelectorAll:()=>[],
     querySelector:()=>null,createElement:t=>mkEl(null,{}),body:{appendChild(){}},
     activeElement:null};
   global.window={scrollTo(){},scrollY:0,open:()=>null,addEventListener(){},print(){},
@@ -181,7 +191,7 @@ const ok=(n,c,extra)=>{console.log((c?'    ok   ':'    FAIL ')+n+(!c&&extra?'\n 
 const done=()=>{console.log(fails?'\n'+fails+' FAILED':'\nall passed'); process.exit(fails?1:0);};
 
 // Put a value in a form field, the way a person typing would.
-const setVal=(id,v,extra)=>{ const el=(st[id]=st[id]||mkEl(id)); el.value=v; if(extra) Object.assign(el,extra); return el; };
+const setVal=(id,v,extra)=>{ const el=(st[id]=st[id]||mkEl(id)); el.value=v; el.__typed=true; if(extra) Object.assign(el,extra); return el; };
 
 module.exports={setVal,mkEl,loadApp,loadPage,html,fire,fireId,clearWiring,tick,slice,block,ok,done,
   calls,rpcCalls,st,listeners,byAttr,setReply:f=>{replyFn=f;},ROOT,moduleOf,

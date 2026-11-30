@@ -22,5 +22,12 @@ render(packet({program:{title:'Default',event_date:'2027-03-10',kind:'paid'}}));
 ok('a packet from a database without the new columns still reads 12:00 to 1:30',
    H.slice(html(),'<p class="when">','</p>').includes('12:00 – 1:30 p.m. Pacific'));
 
+console.log('\n1.3 an upload is a receipt, on the speaker side too:');
+render(packet({deliverables:[{item:'outline',received:false}],
+  uploads:[{id:'u1',kind:'outline',filename:'outline.pdf',size_bytes:1000,uploaded_at:'2026-11-29T10:00:00Z'}]}));
+const outlineRow=H.block(html(),'Written materials — due');
+ok('a file just sent reads as received, not "you sent this"',
+   /received/.test(H.slice(html(),'Written materials — due','</span></span>')) && !/you sent this/.test(html()));
+
 module.exports={packet};
 if(require.main===module) H.done();

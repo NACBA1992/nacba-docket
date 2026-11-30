@@ -96,6 +96,45 @@ try {
   ok('an anonymous visitor still cannot read programs directly',
      one("select count(*) from programs",'anon')==='0');
 
+  /* ---------------- 1.3 an upload marks the deliverable received ---------------- */
+  console.log('\n1.3 an upload is a receipt:');
+  const D=(item)=>one(`select received||'|'||received_via from deliverables
+      where program_speaker_id='00000000-0000-0000-0000-0000000000c1' and item='${item}'`);
+  ok('a new booking starts with nothing received', D('outline')==='false|');
+  const up=one(`select speaker_upload('tok_aaaaaaaaaaaaaaaaaaaaaaaa','outline','outline.pdf','application/pdf',
+      encode('%PDF-1.4 test'::bytea,'base64'))->>'ok'`,'anon');
+  ok('the speaker can still upload through the token', up==='true', up);
+  ok('the outline is now received, and says it came by upload', D('outline')==='true|upload', D('outline'));
+  one(`select speaker_upload('tok_aaaaaaaaaaaaaaaaaaaaaaaa','other','thing.pdf','application/pdf',
+      encode('%PDF-1.4 x'::bytea,'base64'))`,'anon');
+  ok('an "other" file proves nothing and ticks nothing', D('agreement')==='false|');
+  ok('received_on is stamped', one(`select received_on=current_date from deliverables
+      where program_speaker_id='00000000-0000-0000-0000-0000000000c1' and item='outline'`)==='t');
+
+  one(`select speaker_save_headshot('tok_aaaaaaaaaaaaaaaaaaaaaaaa','image/png',
+      encode(decode('${require('fs').readFileSync(require('path').join(__dirname,'fixtures','real.png')).toString('hex')}','hex'),'base64'))`,'anon');
+  ok('a headshot sent once satisfies the booking, via the profile', D('headshot')==='true|profile', D('headshot'));
+  one(`select speaker_save_bio('tok_aaaaaaaaaaaaaaaaaaaaaaaa','A full bio.','Short.','')`,'anon');
+  ok('so does a bio', D('bio')==='true|profile', D('bio'));
+
+  q(`insert into programs (id, slug, event_date, title) values
+       ('00000000-0000-0000-0000-0000000000a9','t-held','2025-01-10','Held Long Ago');
+     insert into program_speakers (id, program_id, speaker_id) values
+       ('00000000-0000-0000-0000-0000000000c9','00000000-0000-0000-0000-0000000000a9','00000000-0000-0000-0000-0000000000b1');`);
+  one(`select speaker_save_bio('tok_aaaaaaaaaaaaaaaaaaaaaaaa','A newer full bio.','Short.','')`,'anon');
+  ok('a program already held is left as it was', one(`select received from deliverables
+      where program_speaker_id='00000000-0000-0000-0000-0000000000c9' and item='bio'`)==='f');
+
+  one(`update deliverables set reviewed=true where program_speaker_id='00000000-0000-0000-0000-0000000000c1' and item='outline'`,'staff');
+  ok('the reviewed tick records who, from the signed-in email',
+     one(`select reviewed_by from deliverables where program_speaker_id='00000000-0000-0000-0000-0000000000c1' and item='outline'`)==='coord@example.org');
+  one(`update deliverables set received=true where program_speaker_id='00000000-0000-0000-0000-0000000000c1' and item='powerpoint'`,'staff');
+  ok('a box ticked by hand says so', D('powerpoint')==='true|staff');
+  one(`update deliverables set received=false where program_speaker_id='00000000-0000-0000-0000-0000000000c1' and item='powerpoint'`,'staff');
+  ok('and unticking clears how', D('powerpoint')==='false|');
+  ok('someone not on the allow-list cannot touch deliverables',
+     one(`update deliverables set reviewed=false returning 1`,'stranger')==='');
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

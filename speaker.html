@@ -449,9 +449,13 @@ function render(d) {
       const overdue = !done && !sent && m.due < today && m.items.length > 0;
       const soon = !done && !overdue && diffDays(today, m.due) <= 7 && m.due >= today;
       const cls = done ? "done" : (sent ? "sent" : (overdue ? "late" : (soon ? "soon" : "")));
+      /* Sending it is NACBA receiving it (November 2026): the database ticks
+         the box itself on upload. "sent" covers the moment between the upload
+         and the next load of the packet, and a file of a kind that proves
+         nothing on its own, such as "something else". */
       const badge = m.items.length
         ? (done ? '<span class="status st-ok">received</span>'
-          : sent ? '<span class="status st-sent">you sent this</span>'
+          : sent ? '<span class="status st-ok">received \u2014 thank you</span>'
                  : '<span class="status st-wait">awaiting</span>')
         : "";
       const rel = m.due < today
@@ -675,6 +679,10 @@ function render(d) {
       else if (!res?.ok) { say(res?.error || "That didn't send.", "err"); }
       else {
         packet.uploads = [res.upload, ...(packet.uploads || [])];
+        /* The database has just ticked the matching box (1.3); say so here
+           without waiting for a reload. "other" ticks nothing. */
+        const item = { bio:"bio", headshot:"headshot", outline:"outline", powerpoint:"powerpoint" }[res.upload.kind];
+        (packet.deliverables || []).forEach(x => { if (x.item === item) x.received = true; });
         say("Sent — thank you. " + file.name + " reached your coordinator.", "ok");
         input.value = "";
         const keep = status.textContent, cls = status.className;

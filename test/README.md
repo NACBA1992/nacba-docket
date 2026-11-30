@@ -228,3 +228,19 @@ the speaker's two pages and grow with later items.
 each assertion cuts out one of them by id or class first. Also pins where
 the panel sits: above the speakers while it is due, back in its old place
 otherwise — and that a catalogue entry is never chased.
+
+    node test/receipts.js
+
+1.3, an upload is a receipt. The fixture carries one item of every kind the
+panel must tell apart: uploaded and ticked by the database, uploaded before
+the change with the box never ticked, ticked by hand with nothing behind it,
+and nothing at all. The one-click "record them" and the Reviewed tick are
+fired and the update payloads read back — the Reviewed tick must not touch
+`received`. The per-program seen marker is checked from the season's side
+(the count clears) and the program's side (this visit still shows NEW).
+`submissions.js` used to assert an "unticked" flag; that rule is the one the
+build reverses, so that assertion now pins the new behaviour instead.
+
+The harness's `getElementById` returns the element the page actually
+rendered with that id, attributes included, so a handler reading
+`data-ids` off its own button is tested the way the browser runs it.
