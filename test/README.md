@@ -221,3 +221,10 @@ cannot tell whether the literal is still there. The insert and update
 payloads are asserted, because a form field that renders but never reaches
 the database looks identical on screen. `packet.js` and `agreement.js` cover
 the speaker's two pages and grow with later items.
+
+    node test/stats.js
+
+1.2, statistics. The panel and the prompt both say "Record statistics", so
+each assertion cuts out one of them by id or class first. Also pins where
+the panel sits: above the speakers while it is due, back in its old place
+otherwise — and that a catalogue entry is never chased.

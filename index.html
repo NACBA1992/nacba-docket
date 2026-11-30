@@ -368,6 +368,16 @@
   .pk td.ev{position:relative}
   .pk .ev-mark{color:var(--warn);font-weight:700;margin-left:.15rem}
   .empty-note{color:var(--critical);font-style:italic;font-size:.93rem;margin:0 0 .5rem}
+  /* statistics, §3.2 — a panel of its own, and a prompt once it is due */
+  .stats-panel.is-due{border-left:3px solid var(--warn)}
+  .stats-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem 1rem;margin:0 0 .9rem}
+  .stats-title{font-size:1.02rem;font-weight:600;margin:0}
+  .stats-ref{font-size:.8rem;color:var(--faint);flex:1}
+  .stats-prompt{display:flex;flex-wrap:wrap;gap:.6rem 1rem;align-items:center;
+    justify-content:space-between;background:var(--warn-soft);color:var(--warn);
+    border-left:3px solid var(--warn);border-radius:0 3px 3px 0;padding:.7rem .95rem;
+    margin:0 0 1.25rem;font-size:.92rem}
+  .card-foot .stats-due{color:var(--warn);font-weight:600}
   .note-row{border-top:1px solid var(--rule);padding-top:.65rem;margin-top:.35rem;
     font-size:.88rem;color:var(--warn);line-height:1.5}
 
@@ -2468,7 +2478,8 @@ function card(p){
       : past ? "Complete"
       : ((p.kind && p.kind!=="paid") ? esc(kindLabel(p.kind).split(" (")[0])
                                      : esc(shortRange(p))))+"</span>"+
-    (late ? '<span class="late-n">'+late+" overdue</span>"
+    (past && !p.archived && !metrics[p.id] ? '<span class="stats-due">No statistics yet</span>'
+      : late ? '<span class="late-n">'+late+" overdue</span>"
       : (!past && days<=1 && !p.archived
           ? '<span style="color:var(--accent);font-weight:600">Run sheet ready</span>'
           : "<span></span>"))+"</div></button>";
@@ -2673,33 +2684,48 @@ function renderDetail(){
       catChips("program", p.id, progCats[p.id] || []) + "</section>"
     : "";
 
-  /* post-event statistics */
+  /* Post-event statistics, §3.2. Its own clearly labelled panel with a real
+     button, rather than a mini link in a panel header. Once a program has run
+     and nothing is recorded it says so at the top of the page, and the panel
+     moves up to sit under it, because at that point it is the work left. */
   const m = metrics[p.id], dv = derive(m);
+  const needsStats = past && !p.archived && !m;
+  const statsBody = m
+    ? '<div class="stats">' + [
+        ["Registrations", show(m.registrations_total)],
+        ["Members", show(m.registrations_member)],
+        ["Non-members", show(m.registrations_nonmember)],
+        ["Live attendees", show(m.live_attendees)],
+        ["Attendance rate", pct(dv.attendance)],
+        ["Gross revenue", money(m.gross_revenue)],
+        ["Per attendee", money(dv.perHead)],
+        ["Survey", m.survey_score ? m.survey_score + " / 5 (" + show(m.survey_responses) + ")" : "—"],
+        ["Non-members joined", show(m.nonmember_joined)],
+        ["Conversion", pct(dv.conversion)]
+      ].map(([k,v]) => '<div class="stat"><span class="stat-k">'+esc(k)+
+        '</span><span class="stat-v">'+esc(v)+"</span></div>").join("") + "</div>" +
+      (m.tech_issues ? '<p class="note-row">Technical problems: '+esc(m.tech_issues)+"</p>" : "") +
+      (m.notes ? '<p class="sub" style="margin:.6rem 0 0">'+esc(m.notes)+"</p>" : "") +
+      '<p class="sub" style="margin:.6rem 0 0;font-size:.82rem;color:var(--faint)">Recorded by ' +
+        esc((m.recorded_by||"").split("@")[0]) + "</p>"
+    : '<p class="sub" style="margin:0">' + (past
+        ? "Nothing recorded yet. §3.2 asks for these before the debrief goes to the EMC Chair — " +
+          "record them while the numbers are to hand."
+        : "Recorded once the program has run: registrations, attendance, revenue and the survey. " +
+          "§3.2 asks for these before the debrief goes to the EMC Chair.") + "</p>";
   const statsPanel = view.editStats
     ? statsForm(p, m)
-    : '<section class="panel"><p class="panel-head"><span>Statistics · §3.2</span>' +
-      '<button class="mini" id="st-edit">' + (m ? "Edit" : "Record them") + "</button></p>" +
-      (m
-        ? '<div class="stats">' + [
-            ["Registrations", show(m.registrations_total)],
-            ["Members", show(m.registrations_member)],
-            ["Non-members", show(m.registrations_nonmember)],
-            ["Live attendees", show(m.live_attendees)],
-            ["Attendance rate", pct(dv.attendance)],
-            ["Gross revenue", money(m.gross_revenue)],
-            ["Per attendee", money(dv.perHead)],
-            ["Survey", m.survey_score ? m.survey_score + " / 5 (" + show(m.survey_responses) + ")" : "—"],
-            ["Non-members joined", show(m.nonmember_joined)],
-            ["Conversion", pct(dv.conversion)]
-          ].map(([k,v]) => '<div class="stat"><span class="stat-k">'+esc(k)+
-            '</span><span class="stat-v">'+esc(v)+"</span></div>").join("") + "</div>" +
-          (m.tech_issues ? '<p class="note-row">Technical problems: '+esc(m.tech_issues)+"</p>" : "") +
-          (m.notes ? '<p class="sub" style="margin:.6rem 0 0">'+esc(m.notes)+"</p>" : "") +
-          '<p class="sub" style="margin:.6rem 0 0;font-size:.82rem;color:var(--faint)">Recorded by ' +
-            esc((m.recorded_by||"").split("@")[0]) + "</p>"
-        : '<p class="sub" style="margin:0">Nothing recorded yet. §3.2 asks for these before ' +
-          "the debrief goes to the EMC Chair.</p>") +
-      "</section>";
+    : '<section class="panel stats-panel'+(needsStats?" is-due":"")+'" id="stats-panel">' +
+      '<div class="stats-head"><h3 class="stats-title">Statistics</h3>' +
+      '<span class="stats-ref">§3.2 · registrations, attendance, revenue and the survey, recorded after the program</span>' +
+      '<button class="btn'+(needsStats||!m?" primary":"")+'" id="st-edit">' +
+        (m ? "Edit statistics" : "Record statistics") + "</button></div>" +
+      statsBody + "</section>";
+  const statsPrompt = needsStats
+    ? '<div class="stats-prompt" role="status"><span><b>No statistics yet.</b> This program ran ' +
+      esc(Math.abs(days)+(Math.abs(days)===1?" day":" days")) + ' ago. Record them now.</span>' +
+      '<button class="btn primary" data-statsgo="'+p.id+'">Record statistics</button></div>'
+    : "";
 
   /* what speakers have sent in */
   const inboxPanel = submissionsPanel(p);
@@ -2714,8 +2740,9 @@ function renderDetail(){
     "<th>Task</th><th>Owner</th><th>Assigned to</th><th>Source</th><th>By</th></tr></thead><tbody>"+dkRows+
     "</tbody></table></div></section>";
 
-  return chrome('<button class="back" data-back>← All programs</button>'+head+
-    catPanel+speakersPanel+inboxPanel+pkgPanel+statsPanel+docket+historyPanel(p.id));
+  return chrome('<button class="back" data-back>← All programs</button>'+head+statsPrompt+
+    (needsStats ? statsPanel : "")+
+    catPanel+speakersPanel+inboxPanel+pkgPanel+(needsStats ? "" : statsPanel)+docket+historyPanel(p.id));
 }
 
 function editProgramForm(p){
@@ -2972,6 +2999,9 @@ function wire(){
   });
   document.getElementById("st-edit")?.addEventListener("click", ()=>{
     view={ ...view, editStats:true }; render(); });
+  on("[data-statsgo]","click",()=>{
+    view={ ...view, editStats:true }; render();
+    document.getElementById("st-reg")?.focus(); });
   document.getElementById("st-cancel")?.addEventListener("click", ()=>{
     view={ ...view, editStats:false }; render(); });
   document.getElementById("st-save")?.addEventListener("click", ()=>
