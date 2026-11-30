@@ -770,3 +770,191 @@ begin
   end if;
   return new;
 end $$;
+
+
+-- ============================================================
+--  3.3  Importing headshots and bios from past programs into profiles
+--  BUILT, NOT RUN. Nothing in this file copies anything. A staff member
+--  opens Speakers → Import from past programs, sees every proposed copy
+--  (the preview below), unticks any they disagree with, and confirms.
+--
+--  Where old material lives:
+--    speaker_uploads, kind 'headshot'  photos sent per booking before the
+--                                      headshot moved onto the person
+--    speaker_uploads, kind 'bio'       bio files; only plain text can be
+--                                      read here — a Word or PDF bio is
+--                                      listed, to be downloaded and pasted
+--    program_speakers.program_bio      a bio written for one program (3.2)
+--
+--  The match is exact: the booking belongs to the speaker, so there is no
+--  guessing by name. Duplicate profiles are a separate job (1.5, merge).
+--
+--  Only ever fills an EMPTY field. A profile that already has a headshot
+--  or a bio is never offered, and is re-checked at the moment of copying,
+--  so two people importing at once cannot overwrite each other.
+-- ============================================================
+
+-- What an image really is, from its bytes (as speaker_save_headshot does).
+-- Null for anything that is not a complete JPEG, PNG or WebP.
+create or replace function public.image_kind(b bytea)
+returns text language sql immutable as $$
+  select case
+    when b is null or octet_length(b) < 12 or octet_length(b) > 10485760 then null
+    when substring(b from 1 for 3) = '\xffd8ff'::bytea
+         and substring(b from octet_length(b) - 1 for 2) = '\xffd9'::bytea then 'image/jpeg'
+    when substring(b from 1 for 8) = '\x89504e470d0a1a0a'::bytea
+         and substring(b from octet_length(b) - 7 for 8) = '\x49454e44ae426082'::bytea then 'image/png'
+    when substring(b from 1 for 4) = '\x52494646'::bytea
+         and substring(b from 9 for 4) = '\x57454250'::bytea then 'image/webp'
+    else null end;
+$$;
+
+-- Bytes to text, or null if they are not valid UTF-8 text.
+create or replace function public.text_or_null(b bytea)
+returns text language plpgsql immutable as $$
+begin
+  if b is null or octet_length(b) > 200000 then return null; end if;
+  return btrim(convert_from(b, 'UTF8'));
+exception when others then
+  return null;
+end $$;
+
+create or replace function public.import_profiles_preview()
+returns jsonb
+language plpgsql security definer stable set search_path = public
+as $$
+begin
+  if not public.is_allowed() then
+    return jsonb_build_object('ok', false, 'error', 'Not permitted.');
+  end if;
+  return jsonb_build_object('ok', true, 'items', coalesce((
+    select jsonb_agg(x order by x->>'speaker', x->>'kind', x->>'event_date' desc) from (
+
+      -- headshots: the newest usable photo per speaker with none on file
+      select jsonb_build_object(
+               'kind', 'headshot', 'source', 'upload', 'key', 'u:' || u.id,
+               'speaker_id', s.id, 'speaker', s.full_name,
+               'program', p.title, 'event_date', p.event_date,
+               'upload_id', u.id, 'filename', u.filename, 'size_bytes', u.size_bytes,
+               'format', public.image_kind(u.data),
+               'ok', public.image_kind(u.data) is not null,
+               'reason', case when public.image_kind(u.data) is null
+                              then 'Not a complete JPEG, PNG or WebP — download it and check'
+                              else '' end) as x
+        from (select distinct on (ps.speaker_id) u.*, ps.speaker_id as sid, ps.program_id as pid
+                from speaker_uploads u join program_speakers ps on ps.id = u.program_speaker_id
+               where u.kind = 'headshot'
+               order by ps.speaker_id, (public.image_kind(u.data) is not null) desc, u.uploaded_at desc) u
+        join speakers s on s.id = u.sid and s.headshot is null
+        join programs p on p.id = u.pid
+
+      union all
+
+      -- bios written for one program, for a speaker with no default
+      select jsonb_build_object(
+               'kind', 'bio', 'source', 'program_bio', 'key', 'p:' || ps.id,
+               'speaker_id', s.id, 'speaker', s.full_name,
+               'program', p.title, 'event_date', p.event_date,
+               'program_speaker_id', ps.id,
+               'excerpt', left(coalesce(nullif(btrim(ps.program_bio_short),''), btrim(ps.program_bio)), 240),
+               'words', coalesce(array_length(regexp_split_to_array(nullif(btrim(ps.program_bio),''), '\s+'), 1), 0),
+               'ok', true, 'reason', '')
+        from (select distinct on (ps.speaker_id) ps.*
+                from program_speakers ps
+               where btrim(ps.program_bio) <> '' or btrim(ps.program_bio_short) <> ''
+               order by ps.speaker_id, ps.program_bio_at desc nulls last) ps
+        join speakers s on s.id = ps.speaker_id and btrim(s.bio) = '' and btrim(s.bio_short) = ''
+        join programs p on p.id = ps.program_id
+
+      union all
+
+      -- bio files: plain text can be copied; anything else is listed
+      select jsonb_build_object(
+               'kind', 'bio', 'source', 'upload', 'key', 'u:' || u.id,
+               'speaker_id', s.id, 'speaker', s.full_name,
+               'program', p.title, 'event_date', p.event_date,
+               'upload_id', u.id, 'filename', u.filename, 'size_bytes', u.size_bytes,
+               'excerpt', left(public.text_or_null(u.data), 240),
+               'ok', public.text_or_null(u.data) is not null and public.text_or_null(u.data) <> ''
+                     and (lower(u.filename) like '%.txt' or u.mime like 'text/plain%'),
+               'reason', case when (lower(u.filename) like '%.txt' or u.mime like 'text/plain%')
+                                   and coalesce(public.text_or_null(u.data),'') <> '' then ''
+                              else 'A ' || coalesce(nullif(upper(substring(u.filename from '\.([A-Za-z0-9]+)$')),''), 'non-text') ||
+                                   ' file cannot be read here — download it and paste the text into the profile' end)
+        from speaker_uploads u
+        join program_speakers ps on ps.id = u.program_speaker_id
+        join speakers s on s.id = ps.speaker_id and btrim(s.bio) = '' and btrim(s.bio_short) = ''
+        join programs p on p.id = ps.program_id
+       where u.kind = 'bio'
+    ) q), '[]'::jsonb));
+end $$;
+
+revoke all on function public.import_profiles_preview() from public, anon;
+grant execute on function public.import_profiles_preview() to authenticated;
+
+-- Copy exactly the items a person ticked, each re-checked now. p_keys is the
+-- list of 'key' values from the preview. Returns what was copied and what
+-- was skipped, and why.
+create or replace function public.import_profiles_apply(p_keys jsonb)
+returns jsonb
+language plpgsql security definer volatile set search_path = public
+as $$
+declare
+  -- v_ prefix: a bare `id` collides with the id column inside the queries
+  k text; v_id uuid; u speaker_uploads%rowtype; ps program_speakers%rowtype; sid uuid;
+  copied int := 0; skipped jsonb := '[]'::jsonb; t text; fmt text;
+begin
+  if not public.is_allowed() then
+    return jsonb_build_object('ok', false, 'error', 'Not permitted.');
+  end if;
+  for k in select jsonb_array_elements_text(coalesce(p_keys, '[]'::jsonb)) loop
+    begin
+      v_id := substring(k from 3)::uuid;
+    exception when others then
+      skipped := skipped || jsonb_build_object('key', k, 'why', 'not recognised'); continue;
+    end;
+
+    if k like 'u:%' then
+      select * into u from speaker_uploads where speaker_uploads.id = v_id;
+      if not found then skipped := skipped || jsonb_build_object('key', k, 'why', 'the file is gone'); continue; end if;
+      select speaker_id into sid from program_speakers where program_speakers.id = u.program_speaker_id;
+
+      if u.kind = 'headshot' then
+        fmt := public.image_kind(u.data);
+        if fmt is null then skipped := skipped || jsonb_build_object('key', k, 'why', 'not a usable image'); continue; end if;
+        update speakers set headshot = u.data, headshot_mime = fmt, headshot_at = u.uploaded_at
+         where speakers.id = sid and headshot is null;
+        if found then copied := copied + 1;
+        else skipped := skipped || jsonb_build_object('key', k, 'why', 'a headshot is already on file'); end if;
+
+      elsif u.kind = 'bio' then
+        t := public.text_or_null(u.data);
+        if coalesce(t,'') = '' or not (lower(u.filename) like '%.txt' or u.mime like 'text/plain%') then
+          skipped := skipped || jsonb_build_object('key', k, 'why', 'not a plain text file'); continue;
+        end if;
+        update speakers set bio = left(t, 20000), bio_updated_at = u.uploaded_at, bio_updated_by = 'staff'
+         where speakers.id = sid and btrim(bio) = '' and btrim(bio_short) = '';
+        if found then copied := copied + 1;
+        else skipped := skipped || jsonb_build_object('key', k, 'why', 'a bio is already on file'); end if;
+      else
+        skipped := skipped || jsonb_build_object('key', k, 'why', 'not a headshot or a bio');
+      end if;
+
+    elsif k like 'p:%' then
+      select * into ps from program_speakers where program_speakers.id = v_id;
+      if not found then skipped := skipped || jsonb_build_object('key', k, 'why', 'the booking is gone'); continue; end if;
+      update speakers set bio = left(ps.program_bio, 20000), bio_short = left(ps.program_bio_short, 2000),
+             bio_updated_at = coalesce(ps.program_bio_at, now()), bio_updated_by = 'staff'
+       where speakers.id = ps.speaker_id and btrim(bio) = '' and btrim(bio_short) = ''
+         and (btrim(ps.program_bio) <> '' or btrim(ps.program_bio_short) <> '');
+      if found then copied := copied + 1;
+      else skipped := skipped || jsonb_build_object('key', k, 'why', 'a bio is already on file'); end if;
+    else
+      skipped := skipped || jsonb_build_object('key', k, 'why', 'not recognised');
+    end if;
+  end loop;
+  return jsonb_build_object('ok', true, 'copied', copied, 'skipped', skipped);
+end $$;
+
+revoke all on function public.import_profiles_apply(jsonb) from public, anon;
+grant execute on function public.import_profiles_apply(jsonb) to authenticated;

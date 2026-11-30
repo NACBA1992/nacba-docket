@@ -368,3 +368,16 @@ reaches the profile, switching back keeps the text, a revoked link cannot.
 The harness now sets `navigator` with `defineProperty`: Node 22 has a
 read-only global `navigator`, so a plain assignment was silently ignored and
 clipboard copies fell through to the prompt.
+
+    node test/import.js
+
+3.3, the import tool (built, not run). The order of events is the point:
+opening the screen calls only the preview, nothing is written until Copy is
+pressed and the confirm answered yes, and exactly the ticked keys are sent.
+In `migrations.js` it runs for real against fixtures: the newest usable
+photo is chosen over a newer HEIC, a Word bio is listed for a person rather
+than copied, a profile already filled is never offered or overwritten (even
+when it fills between preview and copy), and running it twice copies
+nothing. Writing those checks caught a real bug first: a plpgsql variable
+named `id` collided with the `id` column, and the copy would have failed on
+its first use.

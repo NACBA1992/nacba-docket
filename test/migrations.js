@@ -328,6 +328,46 @@ try {
   ok('staff writing a program bio leave the default alone',
      one(`select bio from speakers where id='00000000-0000-0000-0000-0000000000b2'`)==='');
 
+  /* ---------------- 3.3 the import tool ---------------- */
+  console.log('\n3.3 importing from past programs (preview, then a confirmed copy):');
+  const hex=f=>require('fs').readFileSync(require('path').join(__dirname,'fixtures',f)).toString('hex');
+  q(`insert into speakers (id, full_name) values ('00000000-0000-0000-0000-00000000cc01','Old Timer'),
+                                                ('00000000-0000-0000-0000-00000000cc02','Has Everything');
+     update speakers set headshot='\\x00'::bytea, bio='Already here.' where id='00000000-0000-0000-0000-00000000cc02';
+     insert into programs (id, slug, event_date, title) values ('00000000-0000-0000-0000-00000000cc10','old','2024-04-04','Spring 2024');
+     insert into program_speakers (id, program_id, speaker_id) values
+       ('00000000-0000-0000-0000-00000000cc11','00000000-0000-0000-0000-00000000cc10','00000000-0000-0000-0000-00000000cc01'),
+       ('00000000-0000-0000-0000-00000000cc12','00000000-0000-0000-0000-00000000cc10','00000000-0000-0000-0000-00000000cc02');
+     insert into speaker_uploads (id, program_speaker_id, kind, filename, mime, size_bytes, data, uploaded_at) values
+       ('00000000-0000-0000-0000-00000000cd01','00000000-0000-0000-0000-00000000cc11','headshot','me.jpg','image/jpeg',1,decode('${hex('real.jpg')}','hex'),'2024-03-01'),
+       ('00000000-0000-0000-0000-00000000cd02','00000000-0000-0000-0000-00000000cc11','headshot','IMG.HEIC','image/jpeg',1,decode('${hex('photo.heic')}','hex'),'2024-03-02'),
+       ('00000000-0000-0000-0000-00000000cd03','00000000-0000-0000-0000-00000000cc11','bio','bio.txt','text/plain',1,convert_to('Old Timer has spoken since 1999.','UTF8'),'2024-03-01'),
+       ('00000000-0000-0000-0000-00000000cd04','00000000-0000-0000-0000-00000000cc11','bio','Bio.docx','application/vnd.openxmlformats',1,'PK\\003\\004junk'::bytea,'2024-03-01'),
+       ('00000000-0000-0000-0000-00000000cd05','00000000-0000-0000-0000-00000000cc12','headshot','x.jpg','image/jpeg',1,decode('${hex('real.jpg')}','hex'),'2024-03-01');`);
+  const before=one(`select md5(string_agg(coalesce(encode(headshot,'hex'),'')||bio, ',' order by id)) from speakers`);
+  const pv=JSON.parse(one(`select import_profiles_preview()`,'staff'));
+  const mine=pv.items.filter(i=>i.speaker==='Old Timer');
+  ok('the preview finds the old headshot, the newest usable one', mine.some(i=>i.kind==='headshot' && i.filename==='me.jpg' && i.ok && i.format==='image/jpeg'), JSON.stringify(mine));
+  ok('the plain-text bio, with an excerpt', mine.some(i=>i.kind==='bio' && i.filename==='bio.txt' && i.ok && /spoken since 1999/.test(i.excerpt)));
+  ok('and lists the Word bio as one to paste by hand', mine.some(i=>i.filename==='Bio.docx' && !i.ok && /DOCX file cannot be read here/.test(i.reason)));
+  ok('a profile that already has both is not offered anything', !pv.items.some(i=>i.speaker==='Has Everything'));
+  ok('looking changes nothing', one(`select md5(string_agg(coalesce(encode(headshot,'hex'),'')||bio, ',' order by id)) from speakers`)===before);
+  ok('strangers cannot preview', /Not permitted/.test(one(`select import_profiles_preview()`,'stranger')));
+  ok('anonymous visitors cannot call it at all', /permission denied/.test(one(`select import_profiles_preview()`,'anon')));
+  const keys=JSON.stringify(mine.map(i=>i.key));
+  const applied=JSON.parse(one(`select import_profiles_apply('${keys}'::jsonb)`,'staff'));
+  ok('applying copies the two usable items and skips the Word file', applied.copied===2 && applied.skipped.length===1 && /plain text/.test(applied.skipped[0].why), JSON.stringify(applied));
+  ok('the profile now has the JPEG, as JPEG, dated when it was sent',
+     one(`select headshot_mime||'|'||(headshot_at::date)||'|'||octet_length(headshot) from speakers where id='00000000-0000-0000-0000-00000000cc01'`)===
+       'image/jpeg|2024-03-01|'+require('fs').statSync(require('path').join(__dirname,'fixtures','real.jpg')).size);
+  ok('and the bio, marked as staff-entered', one(`select bio||'|'||bio_updated_by from speakers where id='00000000-0000-0000-0000-00000000cc01'`)==='Old Timer has spoken since 1999.|staff');
+  const twice=JSON.parse(one(`select import_profiles_apply('${keys}'::jsonb)`,'staff'));
+  ok('running it twice copies nothing and says why', twice.copied===0 && twice.skipped.every(x=>/already on file|plain text/.test(x.why)));
+  ok('an item for a profile that filled up meanwhile is skipped, not overwritten',
+     JSON.parse(one(`select import_profiles_apply('["u:00000000-0000-0000-0000-00000000cd05"]'::jsonb)`,'staff')).copied===0 &&
+     one(`select encode(headshot,'hex') from speakers where id='00000000-0000-0000-0000-00000000cc02'`)==='00');
+  ok('the copy is in the change history', one(`select count(*) from change_log where record_id='00000000-0000-0000-0000-00000000cc01' and field in ('headshot_at','bio')`)==='2');
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

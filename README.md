@@ -183,6 +183,17 @@ give the program's bio where it has one; the speaker's own page gives the
 default. Switching a program back to the default keeps its text in case it is
 wanted again.
 
+**Importing from past programs.** Before headshots and bios lived on the
+speaker, they arrived as files on each booking. **Speakers → Import from past
+programs** finds them — headshot photos, plain-text bio files, and bios written
+for one program — and lists every proposed copy into the matching profile
+(matched exactly, through the booking, not by name). Usable items are ticked;
+a Word or PDF bio is listed with a Download button, to be pasted by hand. Nothing
+is copied until someone presses **Copy** and confirms, and only empty fields are
+filled: a profile that already has a headshot or bio is never touched, and that
+is re-checked at the moment of copying. Each copy shows in the change history.
+This was built as part of the November 2026 build and **has not been run**.
+
 **Duplicates.** Adding a speaker to a program looks on the roster first — by
 email, then by name with titles, middle names and suffixes (Esq., J.D., Jr.)
 taken out — and if someone matches, asks rather than creating a second

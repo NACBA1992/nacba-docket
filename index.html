@@ -543,6 +543,11 @@
   .pf-bio{margin:0 0 .3rem;font-size:.9rem;max-width:62ch}
   .pf-from{color:var(--ok)}
   @media (max-width:34rem){ .pf-grid{grid-template-columns:1fr} }
+  /* ---- import (3.3) ---- */
+  table.imp td{vertical-align:top}
+  .imp-no td{color:var(--faint)}
+  .imp-ex{font-size:.82rem;color:var(--muted);margin-top:.2rem;font-style:italic}
+  .imp-why{font-size:.8rem;color:var(--warn);margin-top:.2rem}
   /* ---- duplicates (1.5) ---- */
   .match-box{border:1px solid var(--warn);background:var(--warn-soft);border-radius:3px;
     padding:.75rem .9rem;margin-top:.7rem}
@@ -2194,11 +2199,11 @@ function chrome(inner){
     esc(session?.user?.email||"") + '</span><div class="btn-row">' +
     nav("dash-btn","Dashboard", view.name==="season" && view.tab==="dashboard") +
     nav("programs-btn","Programs", view.name==="detail" ||
-        (view.name==="season" && !["dashboard","roster","merge","team","history","ideas","analytics","defaults","assign","suggestions"].includes(view.tab))) +
+        (view.name==="season" && !["dashboard","roster","merge","import","team","history","ideas","analytics","defaults","assign","suggestions"].includes(view.tab))) +
     nav("ideas-btn","Ideas",     view.tab==="ideas") +
     nav("sugg-btn","Suggestions", view.tab==="suggestions") +
     nav("stats-btn","Analytics", view.tab==="analytics") +
-    nav("roster-btn","Speakers", view.tab==="roster" || view.tab==="merge") +
+    nav("roster-btn","Speakers", ["roster","merge","import"].includes(view.tab)) +
     nav("assign-btn","Assignments", view.tab==="assign" || view.tab==="defaults") +
     nav("team-btn","Team",       view.tab==="team") +
     '<button class="btn" id="signout">Sign out</button></div></div></header>' + inner +
@@ -2358,7 +2363,8 @@ function renderRoster(){
       'autocomplete="off" style="font:inherit;font-size:.95rem;padding:.5rem .65rem;border:1px solid var(--rule-strong);' +
       'border-radius:3px;background:var(--surface-2);color:var(--ink);max-width:26rem;width:100%"></div>' +
       '<div class="seg" role="group" aria-label="How to show the roster">'+lay("table","Table")+lay("cards","Cards")+"</div>"+
-      '<button class="btn" data-mergewith="">Merge duplicates</button></div>' +
+      '<button class="btn" data-mergewith="">Merge duplicates</button>'+
+      '<button class="btn" id="imp-open">Import from past programs</button></div>' +
     '<div class="cat-filter">'+catFilter+"</div>" +
     '<div class="cat-filter">'+typeFilter+clear+"</div>" +
     '<div class="form" style="margin:0 0 1.25rem;flex-direction:row;gap:.5rem;align-items:flex-end;flex-wrap:wrap">' +
@@ -3182,6 +3188,7 @@ function renderSeason(){
   if (view.tab==="runsheet") return renderRunSheet();
   if (view.tab==="roster") return view.speakerId ? renderSpeaker() : renderRoster();
   if (view.tab==="merge") return renderMerge();
+  if (view.tab==="import") return renderImport();
   if (view.tab==="history") return chrome(historyPanel(null));
 
   const live = programs.filter(p => !p.archived);
@@ -3892,6 +3899,79 @@ function markNotNeeded(ids, what){
 const markNeeded = id => mutate(() => sb.from("deliverables")
   .update({ not_needed:false, not_needed_reason:"" }).eq("id", id), "Needed again");
 
+/* ---- importing from past programs (3.3) ----
+   A preview of every proposed copy, ticked by default where it can be
+   copied, and nothing happens until someone presses Copy and confirms.
+   The database re-checks each item at that moment and never overwrites a
+   headshot or bio already on a profile. */
+let importState = null;     /* { loading, items, error, result } */
+async function openImport(){
+  view = { ...view, name:"season", tab:"import", speakerId:null };
+  importState = { loading:true, items:[], sel:{} };
+  render(); window.scrollTo(0,0);
+  try {
+    const { data, error } = await sb.rpc("import_profiles_preview");
+    if (error || !data?.ok) throw new Error((data && data.error) || (error && error.message) || "could not read");
+    const items = data.items || [];
+    const sel = {}; items.forEach(i => { if (i.ok) sel[i.key] = true; });
+    importState = { loading:false, items, sel };
+  } catch (e) { importState = { loading:false, items:[], sel:{}, error: e.message || String(e) }; }
+  if (view.tab === "import") render();
+}
+function renderImport(){
+  const st = importState || { loading:true, items:[], sel:{} };
+  const chosen = st.items.filter(i => st.sel[i.key]);
+  const row = i => '<tr'+(i.ok?"":' class="imp-no"')+'><td class="c-check">'+
+      (i.ok ? '<input type="checkbox" data-imp="'+esc(i.key)+'"'+(st.sel[i.key]?" checked":"")+
+        ' aria-label="Copy '+esc(i.kind+" for "+i.speaker)+'">' : "")+"</td>"+
+    '<td><b>'+esc(i.speaker)+"</b></td>"+
+    "<td>"+(i.kind==="headshot" ? "Headshot" : "Biography")+"</td>"+
+    '<td class="c-by">'+esc(i.program||"")+(i.event_date ? " · "+esc(FMT_YEAR.format(parseISO(String(i.event_date).slice(0,10)))) : "")+"</td>"+
+    '<td class="imp-what">'+(i.source==="program_bio" ? "bio written for that program" : esc(i.filename||""))+
+      (i.size_bytes ? ' <span class="sp-meta">'+esc(kb(i.size_bytes))+(i.format ? " · "+esc(i.format.replace("image/","")) : "")+"</span>" : "")+
+      (i.excerpt ? '<div class="imp-ex">“'+esc(trunc(i.excerpt))+'”</div>' : "")+
+      (i.ok ? "" : '<div class="imp-why">'+esc(i.reason)+"</div>")+
+      (i.upload_id ? '<button class="mini" data-dl="'+esc(i.upload_id)+'" data-fn="'+esc(i.filename||"file")+'">Download</button>' : "")+"</td></tr>";
+  const body = st.loading ? '<p class="sub">Looking through past programs…</p>'
+    : st.error ? '<p class="empty-note">Could not read the past programs: '+esc(st.error)+"</p>"
+    : !st.items.length ? '<p class="sub">Nothing to import: every profile that could take a headshot or bio from a past program already has one.</p>'
+    : '<div class="dk-scroll"><table class="dk imp"><thead><tr><th></th><th>Speaker</th><th>What</th><th>From</th><th>Detail</th></tr></thead><tbody>'+
+      st.items.map(row).join("")+"</tbody></table></div>"+
+      '<div class="form-actions" style="margin-top:1rem"><button class="btn primary" id="imp-go"'+(chosen.length?"":" disabled")+">Copy "+
+        chosen.length+(chosen.length===1?" item":" items")+" into profiles</button>"+
+      '<span class="sp-meta">Only empty fields are filled. Nothing already on a profile is replaced.</span></div>';
+  const result = st.result ? '<div class="callout-note" style="margin-bottom:1rem"><b>Copied '+st.result.copied+
+      (st.result.copied===1?" item":" items")+".</b>"+(st.result.skipped && st.result.skipped.length
+      ? " Skipped "+st.result.skipped.length+": "+esc(st.result.skipped.map(x=>x.why).filter((v,i,a)=>a.indexOf(v)===i).join("; "))+"." : "")+"</div>" : "";
+  return chrome('<button class="back" data-roster>← All speakers</button>'+
+    '<h2 style="font-size:1.4rem;margin:0 0 .3rem">Import headshots and bios from past programs</h2>'+
+    '<p class="sub" style="color:var(--muted);margin:0 0 1.1rem;max-width:68ch">Before headshots and bios lived on '+
+    "the speaker, they arrived as files on each booking. This finds them and proposes copying each into the "+
+    "speaker's profile, where it is used for every program. Untick anything you disagree with. Nothing is copied "+
+    "until you press Copy and confirm, and a profile that already has a headshot or bio is never touched.</p>"+
+    result+'<section class="panel">'+body+"</section>");
+}
+async function runImport(){
+  const st = importState; if (!st) return;
+  const keys = st.items.filter(i => st.sel[i.key]).map(i => i.key);
+  if (!keys.length) return;
+  if (!confirm("Copy "+keys.length+(keys.length===1?" item":" items")+" into speaker profiles?\n\n"+
+               "Only empty fields are filled. Each copy is written to the change history.")) return;
+  if (busy) return;
+  busy = true; toast("Copying…");
+  try {
+    const { data, error } = await sb.rpc("import_profiles_apply", { p_keys: keys });
+    if (error) throw error;
+    if (!data?.ok) throw new Error(data?.error || "Not copied");
+    await loadData();
+    busy = false;
+    await openImport();
+    importState.result = data; render();
+    toast("Copied "+data.copied+(data.copied===1?" item":" items"));
+  } catch (e) { toast("Not copied — "+(e.message||e), true); }
+  finally { busy = false; }
+}
+
 /* ---- the merge screen (1.5) ---- */
 const MERGE_FIELDS = [
   { id:"full_name", label:"Name" }, { id:"email", label:"Email" }, { id:"phone", label:"Phone" },
@@ -4227,6 +4307,10 @@ function wire(){
   document.getElementById("merge-swap")?.addEventListener("click",()=>{
     view={ ...view, mergeA:view.mergeB, mergeB:view.mergeA, mergeTake:null }; render(); });
   document.getElementById("merge-go")?.addEventListener("click", runMerge);
+  document.getElementById("imp-open")?.addEventListener("click", openImport);
+  document.getElementById("imp-go")?.addEventListener("click", runImport);
+  on("[data-imp]","change",el=>{ if (!importState) return;
+    importState.sel[el.getAttribute("data-imp")] = !!el.checked; render(); });
   document.getElementById("add-sp")?.addEventListener("keydown",e=>{
     if (e.key==="Enter"){ e.preventDefault();
       addSpeaker(document.getElementById("add-sp-btn").getAttribute("data-program")); } });
