@@ -163,6 +163,16 @@ the name, firm or email, in any order, so "jenny doling" finds "Jenny L.
 Doling, Esq.". The cards are still there behind the **Table / Cards** toggle,
 remembered per browser like the season's Cards / Calendar.
 
+**One profile per person.** Each speaker's page opens with their **Profile**:
+the default headshot (with **Show** to see it), the default biography in both
+lengths, LinkedIn, email, pronunciation and how many programs. Staff can type a
+default bio in for a speaker who will not. Whenever anyone is added to a
+program — found on the roster or not — their profile's headshot and bio count
+as received on that booking straight away (`received_via = 'profile'`), so a
+returning speaker is not chased for them again. The agreement is never carried
+over. The program page says "headshot and bio from their profile" under each
+speaker it applies to.
+
 **Duplicates.** Adding a speaker to a program looks on the roster first — by
 email, then by name with titles, middle names and suffixes (Esq., J.D., Jr.)
 taken out — and if someone matches, asks rather than creating a second

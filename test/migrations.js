@@ -288,6 +288,20 @@ try {
   one(`update deliverables set not_needed=false ${NN}`,'staff');
   ok('undoing clears the reason and the stamp', one(`select not_needed_reason||'|'||not_needed_by from deliverables ${NN}`)==='|');
 
+  /* ---------------- 3.1 the profile pulled into every booking ---------------- */
+  console.log('\n3.1 the profile, pulled into a new booking:');
+  // b1 (Pat Example) has a headshot and a bio from the 1.3 / 1.6 checks above.
+  q(`insert into programs (id, slug, event_date, title) values ('00000000-0000-0000-0000-00000000bb01','pf1','2027-05-05','Returning Speaker');
+     insert into program_speakers (id, program_id, speaker_id) values
+       ('00000000-0000-0000-0000-00000000bb02','00000000-0000-0000-0000-00000000bb01','00000000-0000-0000-0000-0000000000b1'),
+       ('00000000-0000-0000-0000-00000000bb03','00000000-0000-0000-0000-00000000bb01','00000000-0000-0000-0000-0000000000b2');`,'staff');
+  const PF=(ps,it)=>one(`select received||'|'||received_via from deliverables where program_speaker_id='${ps}' and item='${it}'`);
+  ok('a returning speaker\'s headshot is in on the way in', PF('00000000-0000-0000-0000-00000000bb02','headshot')==='true|profile');
+  ok('and their bio', PF('00000000-0000-0000-0000-00000000bb02','bio')==='true|profile');
+  ok('the agreement is never carried over', PF('00000000-0000-0000-0000-00000000bb02','agreement')==='false|');
+  ok('someone with nothing on file starts with nothing', PF('00000000-0000-0000-0000-00000000bb03','headshot')==='false|' &&
+     PF('00000000-0000-0000-0000-00000000bb03','bio')==='false|');
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

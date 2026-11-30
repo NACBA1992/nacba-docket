@@ -568,3 +568,43 @@ begin
   end if;
   return new;
 end $$;
+
+
+-- ============================================================
+--  3.1  One profile per person, pulled into every booking
+--  The headshot and the default biography live on the speaker (since
+--  20261102000200). What was missing: a NEW booking did not know. It got
+--  five unticked boxes, so a returning speaker with a headshot and a bio
+--  on file was chased for both again. Now, when anyone is added to a
+--  program — matched on the roster or not — their profile's headshot and
+--  bio tick those boxes on the way in, recorded as received_via
+--  'profile'. The agreement is never carried over: it is per program.
+--  Bookings added to programs already held are left alone.
+--
+--  Runs after trg_generate_deliverables (triggers fire in name order).
+-- ============================================================
+
+create or replace function public.profile_into_booking()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare s speakers%rowtype;
+begin
+  -- A booking added to a program already held is history being recorded,
+  -- not work to be done: leave its boxes as they are, as 1.3 does.
+  if exists (select 1 from programs where id = new.program_id and event_date < current_date) then
+    return new;
+  end if;
+  select * into s from speakers where id = new.speaker_id;
+  if s.headshot is not null then
+    update deliverables set received = true, received_on = current_date, received_via = 'profile'
+     where program_speaker_id = new.id and item = 'headshot' and not received;
+  end if;
+  if btrim(coalesce(s.bio,'')) <> '' or btrim(coalesce(s.bio_short,'')) <> '' then
+    update deliverables set received = true, received_on = current_date, received_via = 'profile'
+     where program_speaker_id = new.id and item = 'bio' and not received;
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists trg_profile_into_booking on program_speakers;
+create trigger trg_profile_into_booking after insert on program_speakers
+  for each row execute function public.profile_into_booking();

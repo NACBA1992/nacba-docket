@@ -345,3 +345,12 @@ Cancel both write nothing, and that "for the whole program" marks every open
 row of that type. In `migrations.js`: the database refuses not-needed
 without a reason, trims and stamps it, tells the speaker's packet, and
 clears both on undo.
+
+    node test/profile.js
+
+3.1, global profiles. The panel is cut out by id and checked for each thing
+the plan names. The headshot preview is driven with the real PNG fixture
+through `speaker_headshot()`, and the staff bio through `staff_save_bio()`.
+In `migrations.js`, adding a returning speaker to a new program ticks
+headshot and bio from the profile on the way in, never the agreement, and
+leaves a booking on a program already held alone.

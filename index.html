@@ -534,6 +534,15 @@
   .df-link{display:flex;justify-content:flex-end;margin:0 0 .8rem}
   .df-list{list-style:none;margin:.45rem 0 0;padding:0;display:flex;flex-direction:column;gap:.35rem}
   .df-from{display:inline-block;min-width:9.5rem;font-size:.84rem;color:var(--muted)}
+  /* ---- the profile (3.1) ---- */
+  .pf-grid{display:grid;grid-template-columns:9rem 1fr;gap:1rem 1.4rem;align-items:start}
+  .pf-img{width:9rem;height:9rem;object-fit:cover;border-radius:4px;border:1px solid var(--rule);display:block}
+  .pf-noimg{width:9rem;height:9rem;border-radius:4px;border:1px dashed var(--rule-strong);display:flex;
+    align-items:center;justify-content:center;font-size:.82rem;color:var(--faint);background:var(--surface-2)}
+  .pf-kv{margin:0}
+  .pf-bio{margin:0 0 .3rem;font-size:.9rem;max-width:62ch}
+  .pf-from{color:var(--ok)}
+  @media (max-width:34rem){ .pf-grid{grid-template-columns:1fr} }
   /* ---- duplicates (1.5) ---- */
   .match-box{border:1px solid var(--warn);background:var(--warn-soft);border-radius:3px;
     padding:.75rem .9rem;margin-top:.7rem}
@@ -947,6 +956,32 @@ async function loadHistory(programId) {
 }
 
 let audioCache = {};
+/* Headshot previews on the profile page, one speaker at a time, kept for the
+   session so moving around does not refetch them. */
+let shotPreview = {};
+async function showHeadshot(sid){
+  const { data, error } = await sb.rpc("speaker_headshot", { sid });
+  if (error || !data?.ok) { toast((data && data.error) || "Could not fetch the headshot", true); return; }
+  try {
+    const bin = atob(data.b64), buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    const id = identifyImage(buf);
+    if (!id.ok) { toast(id.message, true); return; }
+    shotPreview[sid] = URL.createObjectURL(new Blob([buf], { type: id.mime }));
+    render();
+  } catch (e) { toast("Could not show that headshot", true); }
+}
+async function saveDefaultBio(sid){
+  const p_bio = (document.getElementById("pb-full")?.value || "").trim(),
+        p_bio_short = (document.getElementById("pb-short")?.value || "").trim(),
+        p_linkedin = val("pb-li");
+  view.editBio = false;
+  await mutate(async () => {
+    const { data, error } = await sb.rpc("staff_save_bio", { sid, p_bio, p_bio_short, p_linkedin });
+    if (error) return { error };
+    return { error: data && data.ok === false ? new Error(data.error) : null };
+  }, "Default bio saved");
+}
 async function playName(id){
   if (audioCache[id]) { new Audio(audioCache[id]).play(); return; }
   toast("Fetching…");
@@ -1970,7 +2005,9 @@ function submissions(ps){
        box nobody ticked. It counts as received; the database can be told
        with one click from the program page. */
     const ticked = !!(dl && dl.received);
-    return { item:it.id, label:it.label, ticked, received: ticked || !!at,
+    /* A bio or headshot on the profile is in, even without a timestamp (a bio
+       imported straight into the table has none). */
+    return { item:it.id, label:it.label, ticked, received: ticked || !!at || text,
              legacy: !!at && !ticked && !!dl, via: (dl && dl.received_via) || "",
              reviewed: !!(dl && dl.reviewed), reviewedBy: (dl && dl.reviewed_by) || "",
              notNeeded: !!(dl && dl.not_needed), nnReason: (dl && dl.not_needed_reason) || "",
@@ -2349,42 +2386,56 @@ function renderSpeaker(){
       (contact ? '<dl class="kv">'+contact+"</dl>"
         : '<p class="empty-note">Nothing recorded beyond the name yet.</p>') + "</section>";
 
-  /* The bio and the headshot belong to the person, not to one booking, so the
-     place to fetch them for a promo graphic is the speaker's own page. Until
-     now this page showed headshot_location — a note about where a file was
-     supposed to live — and never the file itself. */
+  /* The profile (3.1): one per person, and what every booking of theirs
+     starts from — the default headshot, the default biography, LinkedIn,
+     email, pronunciation and how many programs. A headshot or bio here
+     counts as received on every program they are added to. */
   const b = bios[s.id] || {};
   const hasShot = !!b.headshot_at, hasBio = !!((b.bio||"").trim() || (b.bio_short||"").trim());
-  const assetPanel = '<section class="panel"><p class="panel-head">' +
-    '<span>Bio and headshot</span><span>held against the person</span></p>' +
-    '<div class="sub-items">' +
-      '<div class="sub-item '+(hasShot?"has":"missing")+'">' +
-        '<div class="sub-it-label">Headshot</div>' +
-        '<div class="sub-it-meta">' + (hasShot
-          ? "on file \u00b7 " + esc(FMT_LOG.format(new Date(b.headshot_at))) +
-            (b.headshot_mime ? " \u00b7 " + esc(b.headshot_mime.replace("image/","")) : "")
-          : "not on file") + "</div>" +
-        (hasShot ? '<div class="sub-acts"><button class="mini" data-dlshot="'+esc(s.id)+
-          '" data-name="'+esc(s.full_name)+'">Download image</button></div>' : "") +
+  const prev = shotPreview[s.id];
+  const assetPanel = view.editBio
+    ? '<section class="panel" id="profile-panel"><p class="panel-head"><span>Default biography</span>'+
+      "<span>used on every program unless a program has its own</span></p><div class=\"form\">"+
+      '<div class="field"><label class="field-label" for="pb-short">Short version (read on air)</label>'+
+      '<textarea id="pb-short" style="min-height:4rem">'+esc(b.bio_short||"")+"</textarea></div>"+
+      '<div class="field"><label class="field-label" for="pb-full">Full version (program listing)</label>'+
+      '<textarea id="pb-full" style="min-height:9rem">'+esc(b.bio||"")+"</textarea></div>"+
+      '<div class="field"><label class="field-label" for="pb-li">LinkedIn</label>'+
+      '<input type="text" id="pb-li" value="'+esc(b.linkedin||"")+'" placeholder="https://www.linkedin.com/in/…"></div>'+
+      '<p class="sub" style="margin:0;font-size:.85rem;color:var(--faint)">Saved as typed in by staff, so the speaker is asked to check it next time they open their packet.</p>'+
+      '<div class="form-actions"><button class="btn primary" id="pb-save" data-sp="'+esc(s.id)+'">Save default bio</button>'+
+      '<button class="btn" id="pb-cancel">Cancel</button></div></div></section>'
+    : '<section class="panel" id="profile-panel"><p class="panel-head"><span>Profile</span>' +
+      '<span>Bio and headshot, held against the person · used for every program</span></p>' +
+    '<div class="pf-grid">' +
+      '<div class="pf-shot">' + (prev
+          ? '<img src="'+esc(prev)+'" alt="Headshot of '+esc(s.full_name)+'" class="pf-img">'
+          : '<div class="pf-noimg">'+(hasShot ? "on file" : "no headshot")+"</div>") +
+        (hasShot ? '<div class="sub-acts">' + (prev ? "" : '<button class="mini" data-showshot="'+esc(s.id)+'">Show</button>') +
+          '<button class="mini" data-dlshot="'+esc(s.id)+'" data-name="'+esc(s.full_name)+'">Download</button></div>' +
+          '<div class="sp-meta">'+esc(FMT_LOG.format(new Date(b.headshot_at)))+
+          (b.headshot_mime ? " \u00b7 "+esc(b.headshot_mime.replace("image/","")) : "")+"</div>" : "") +
       "</div>" +
-      '<div class="sub-item '+(hasBio?"has":"missing")+'">' +
-        '<div class="sub-it-label">Biography</div>' +
-        '<div class="sub-it-meta">' + (hasBio
-          ? words(b.bio_short) + "w short, " + words(b.bio) + "w full" +
-            (b.bio_updated_at ? "<br>" + esc(FMT_LOG.format(new Date(b.bio_updated_at))) +
-              " \u00b7 " + (b.bio_updated_by === "staff" ? "typed in by staff"
-                                                     : "written by the speaker") : "")
-          : "nothing saved") + "</div>" +
-        (hasBio ? '<div class="sub-acts">' +
-          '<button class="mini" data-bio="'+esc(s.id)+'" data-which="short">Copy short</button>' +
-          '<button class="mini" data-bio="'+esc(s.id)+'" data-which="full">Copy full</button>' +
-          '<button class="mini" data-biotxt="'+esc(s.id)+'" data-name="'+esc(s.full_name)+
-          '">Save .txt</button></div>' : "") +
-      "</div>" +
-      (b.linkedin ? '<div class="sub-item has"><div class="sub-it-label">LinkedIn</div>' +
-        '<div class="sub-it-meta"><a href="'+esc(b.linkedin)+'" target="_blank" rel="noopener">' +
-        esc(b.linkedin.replace(/^https?:\/\//,""))+"</a></div></div>" : "") +
-    "</div></section>";
+      '<dl class="kv pf-kv">' +
+        "<dt>Default bio</dt><dd>" + (hasBio
+          ? '<p class="pf-bio"><b>Short:</b> '+(esc((b.bio_short||"").trim()) || '<span class="rt-no">none</span>')+"</p>"+
+            '<p class="pf-bio"><b>Full:</b> '+(esc(trunc((b.bio||"").trim())) || '<span class="rt-no">none</span>')+
+            ' <span class="sp-meta">('+words(b.bio)+" words)</span></p>"+
+            '<div class="sp-meta">'+words(b.bio_short)+"w short, "+words(b.bio)+"w full \u00b7 "+
+              (b.bio_updated_at ? esc(FMT_LOG.format(new Date(b.bio_updated_at)))+" \u00b7 " : "")+
+              (b.bio_updated_by === "staff" ? "typed in by staff" : "written by the speaker")+"</div>"+
+            '<div class="sub-acts"><button class="mini" data-bio="'+esc(s.id)+'" data-which="short">Copy short</button>'+
+            '<button class="mini" data-bio="'+esc(s.id)+'" data-which="full">Copy full</button>'+
+            '<button class="mini" data-biotxt="'+esc(s.id)+'" data-name="'+esc(s.full_name)+'">Save .txt</button>'+
+            '<button class="mini" id="pb-edit">Edit</button></div>'
+          : '<span class="rt-no">none yet</span> <button class="mini" id="pb-edit">Type one in</button>') + "</dd>" +
+        "<dt>LinkedIn</dt><dd>" + (b.linkedin ? '<a href="'+esc(b.linkedin)+'" target="_blank" rel="noopener">'+
+          esc(b.linkedin.replace(/^https?:\/\//,""))+"</a>" : '<span class="rt-no">—</span>') + "</dd>" +
+        "<dt>Email</dt><dd>" + (s.email ? esc(s.email) : '<span class="rt-no">—</span>') + "</dd>" +
+        "<dt>Say</dt><dd>" + (s.pronunciation ? esc(s.pronunciation) : '<span class="rt-no">—</span>') +
+          (s.name_audio_at ? ' <button class="mini" data-hear="'+s.id+'">▸ hear</button>' : "") + "</dd>" +
+        "<dt>Programs</dt><dd>" + hist.length + (hist.length===1?" program":" programs") + "</dd>" +
+      "</dl></div></section>";
 
   return chrome(
     '<button class="back" data-roster>← All speakers</button>' +
@@ -3371,9 +3422,13 @@ function renderDetail(){
         '<button class="mini" data-email="'+ps.id+'">Copy email</button>'+
         '<button class="mini" data-emailprev="'+ps.id+'">Preview email</button>'
       : '<button class="mini" data-newlink="'+ps.id+'">Create packet link</button>';
+    const pf = bios[s.id] || {};
+    const fromProfile = [pf.headshot_at ? "headshot" : "", ((pf.bio||"").trim()||(pf.bio_short||"").trim()) ? "bio" : ""].filter(Boolean);
     return '<div class="sp-row"><div><div class="sp-name">'+esc(s.full_name)+
       (s.name_audio_at ? ' <button class="mini" data-hear="'+s.id+
-        '" title="Hear them say their name">▸ hear</button>' : "")+"</div>"+
+        '" title="Hear them say their name">▸ hear</button>' : "")+
+      ' <button class="mini" data-speaker="'+esc(s.id)+'">Profile</button></div>'+
+      (fromProfile.length ? '<div class="sp-meta pf-from">'+esc(fromProfile.join(" and "))+" from their profile</div>" : "")+
       (meta?'<div class="sp-meta">'+esc(meta)+"</div>":"")+
       (linkMeta?'<div class="sp-meta" style="color:var(--accent)">'+esc(linkMeta)+"</div>":"")+
       "</div>"+
@@ -4018,6 +4073,11 @@ function wire(){
     .update({ email: el.value }).eq("id", el.getAttribute("data-dfset"))));
   on("[data-dfdel]","click",el=>{ if (confirm("Remove this default?\n\nPrograms already created keep who they have."))
     mutate(()=>sb.from("role_defaults").delete().eq("id", el.getAttribute("data-dfdel")), "Default removed"); });
+  on("[data-showshot]","click",el=>showHeadshot(el.getAttribute("data-showshot")));
+  document.getElementById("pb-edit")?.addEventListener("click", ()=>{ view={ ...view, editBio:true }; render(); });
+  document.getElementById("pb-cancel")?.addEventListener("click", ()=>{ view={ ...view, editBio:false }; render(); });
+  document.getElementById("pb-save")?.addEventListener("click", ()=>
+    saveDefaultBio(document.getElementById("pb-save").getAttribute("data-sp")));
   document.getElementById("rs-edit")?.addEventListener("click", ()=>{
     view={ ...view, editRoster:true }; render(); });
   document.getElementById("rs-cancel")?.addEventListener("click", ()=>{
@@ -4184,7 +4244,7 @@ function wire(){
     playName(el.getAttribute("data-hear")); });
 
   on("[data-speaker]","click",el=>{
-    view={ ...view, tab:"roster", speakerId: el.getAttribute("data-speaker"), editRoster:false };
+    view={ ...view, tab:"roster", speakerId: el.getAttribute("data-speaker"), editRoster:false, editBio:false };
     render(); window.scrollTo(0,0); });
   on("[data-roster]","click",()=>{
     view={ ...view, tab:"roster", speakerId:null, editRoster:false };
