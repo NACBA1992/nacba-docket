@@ -1064,3 +1064,56 @@ end $$;
 
 revoke all on function public.speaker_sign_agreement(text,text,boolean,text,text,text) from public;
 grant execute on function public.speaker_sign_agreement(text,text,boolean,text,text,text) to anon, authenticated;
+
+
+-- ============================================================
+--  4.1  A running notes log, on every program and every deliverable
+--  "Called Blair, slides by Friday." One thread per program, and one per
+--  deliverable type on a program (item set). The author is stamped by
+--  the database from the signed-in email, exactly as suggestion comments
+--  are, so a note cannot be posted under someone else's name.
+--
+--  It is a log: nobody can edit a note. You can delete your own (for the
+--  typo you notice straight away); nobody else's. Like comments, notes are
+--  not written to change_log — the row already says who and when.
+-- ============================================================
+
+create table if not exists notes (
+  id         uuid primary key default gen_random_uuid(),
+  program_id uuid not null references programs(id) on delete cascade,
+  item       text check (item in ('agreement','bio','headshot','outline','powerpoint')),
+  body       text not null check (length(btrim(body)) between 1 and 4000),
+  author     text not null default '',
+  created_at timestamptz not null default now()
+);
+
+comment on column notes.item is
+  'Null for a note on the program itself; otherwise the deliverable type the note is about.';
+
+create index if not exists notes_thread_idx on notes (program_id, item, created_at);
+
+alter table notes enable row level security;
+drop policy if exists notes_read   on notes;
+drop policy if exists notes_insert on notes;
+drop policy if exists notes_delete on notes;
+create policy notes_read on notes
+  for select to authenticated using (public.is_allowed());
+create policy notes_insert on notes
+  for insert to authenticated with check (public.is_allowed());
+create policy notes_delete on notes
+  for delete to authenticated
+  using (public.is_allowed() and lower(author) = lower(coalesce(auth.jwt() ->> 'email', '')));
+-- deliberately no update policy: a note is never reworded
+
+create or replace function public.stamp_note()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  new.author     := coalesce(nullif(auth.jwt() ->> 'email', ''), '');
+  new.created_at := now();
+  new.body       := btrim(new.body);
+  return new;
+end $$;
+
+drop trigger if exists trg_stamp_note on notes;
+create trigger trg_stamp_note before insert on notes
+  for each row execute function public.stamp_note();

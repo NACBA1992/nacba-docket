@@ -401,6 +401,25 @@ try {
   sign('tok_aaaaaaaaaaaaaaaaaaaaaaaa','Pat Q. Example','true');
   ok('signing again adds a row and keeps the first', one(`select count(*) from agreement_signatures`)==='2');
 
+  /* ---------------- 4.1 notes ---------------- */
+  console.log('\n4.1 the notes log:');
+  const PID="'00000000-0000-0000-0000-0000000000a1'";
+  one(`insert into notes (program_id, item, body, author) values (${PID},'powerpoint','  Called Blair: slides by Friday.  ','someone.else@example.org')`,'staff');
+  ok('the author is stamped from the signed-in email, whatever is sent', one(`select author from notes where item='powerpoint'`)==='coord@example.org');
+  ok('and the text is trimmed', one(`select body from notes where item='powerpoint'`)==='Called Blair: slides by Friday.');
+  one(`insert into notes (program_id, body) values (${PID},'Program-wide: venue confirmed.')`,'staff');
+  ok('a note can be on the program itself', one(`select count(*) from notes where item is null`)==='1');
+  ok('an empty note is refused', /violates check constraint/.test(one(`insert into notes (program_id, body) values (${PID},'   ')`,'staff')));
+  ok('so is one about something that is not a deliverable', /violates check constraint/.test(one(`insert into notes (program_id, item, body) values (${PID},'cake','x')`,'staff')));
+  ok('nobody can reword a note', one(`update notes set body='changed' returning 1`,'staff')==='');
+  q(`insert into notes (program_id, body, author) values (${PID},'Written by someone else.','x')`);
+  q(`update notes set author='market@example.org' where body='Written by someone else.'`);
+  ok('you cannot delete someone else\'s', one(`delete from notes where author='market@example.org' returning 1`,'staff')==='');
+  ok('you can delete your own', one(`delete from notes where item is null returning 1`,'staff')==='1');
+  ok('strangers see none', one(`select count(*) from notes`,'stranger')==='0');
+  ok('anonymous visitors see none', one(`select count(*) from notes`,'anon')==='0');
+  ok('notes are not copied into the change log', one(`select count(*) from change_log where table_name='notes'`)==='0');
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

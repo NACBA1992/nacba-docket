@@ -372,6 +372,16 @@ token-checked security-definer function, `speaker_sign_agreement()`. Anonymous
 visitors have no table access; staff can read signatures; nobody can edit or
 delete one from the app.
 
+## Notes
+
+Every program has a running **Notes** log, and every deliverable on it has its
+own (the **Notes** button on its row under Deadlines). Each note is stamped by
+the database with the signed-in person and the time, so it cannot be posted
+under someone else's name. It is a log: nobody can reword a note, and you can
+delete only your own. The dashboard's expanded program row shows the latest
+note on each deliverable and on the program. Like suggestion comments, notes
+are not copied into the change history — the note already says who and when.
+
 ## Featured speaker cards
 
 **Featured card**, beside each speaker on a program page, makes a 1080 × 1080

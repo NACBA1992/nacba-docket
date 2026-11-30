@@ -473,6 +473,12 @@
   .rt-email{font-size:.85rem;color:var(--muted);word-break:break-all}
   .rt-yes{color:var(--ok);font-weight:700}
   .rt-no{color:var(--faint)}
+  /* ---- notes (4.1) ---- */
+  .nt-thread{display:flex;flex-direction:column;gap:.55rem}
+  tr.nt-row td{background:var(--surface-2);padding:.7rem .8rem}
+  .nt-latest{font-size:.82rem;color:var(--muted);margin-top:.2rem;font-style:italic}
+  .nt-latest.nt-prog{margin:.4rem 0 .5rem}
+  .nt-lbl{font-style:normal;font-weight:600;color:var(--faint);font-size:.74rem;text-transform:uppercase;letter-spacing:.04em}
   /* ---- the dashboard (2.2) ---- */
   .dash-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem 1rem;margin:0 0 .8rem}
   .dash-head .spacer{flex:1}
@@ -898,7 +904,7 @@ const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">
 const val = id => (document.getElementById(id)?.value ?? "").trim();
 
 let session=null, programs=[], roster=[], history=[], links={}, uploads={},
-    categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, roleDefaults=[], sigs={}, vendorCols=false, busy=false;
+    categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, roleDefaults=[], sigs={}, vendorCols=false, notes={}, busy=false;
 let view = { name:"season", tab:"dashboard", id:null, edit:false, editSpeaker:null,
   creating:false, cat:null, speakerId:null, q:"", stype:null, editRoster:false,
   istatus:null, editIdea:null, editStats:false };
@@ -943,7 +949,7 @@ function renderGate(msg, kind) {
 /* ================= data ================= */
 async function loadData() {
   const [pRes, sRes, lRes, uRes, cRes, pcRes, scRes, tRes, iRes, icRes, mRes, ppRes, sgRes,
-         sgcRes, bRes, plRes, dxRes, vRes, rdRes, dtRes, pbRes, agRes] = await Promise.all([
+         sgcRes, bRes, plRes, dxRes, vRes, rdRes, dtRes, pbRes, agRes, ntRes] = await Promise.all([
     sb.from("programs").select(`id, slug, event_date, title, description, note, kind,
       archived, venue, location, store_url, recording_url,
       program_speakers ( id, topic, confirmation, sort_order,
@@ -996,7 +1002,8 @@ async function loadData() {
     sb.from("program_speakers").select("id, bio_mode, program_bio, program_bio_short, program_bio_at"),
     /* 3.4: signatures, newest first, without the stored agreement text. */
     sb.from("agreement_signatures").select("id, program_speaker_id, legal_name, signed_at, agreement_sha256")
-      .order("signed_at", { ascending:false })
+      .order("signed_at", { ascending:false }),
+    sb.from("notes").select("id, program_id, item, body, author, created_at").order("created_at")
   ]);
   if (pRes.error) throw pRes.error;
   programs = (pRes.data||[]).map(p => ({ ...p,
@@ -1010,6 +1017,10 @@ async function loadData() {
   const pb = {};
   (pbRes && !pbRes.error ? (pbRes.data||[]) : []).forEach(r => { pb[r.id] = r; });
   programs.forEach(p => p.program_speakers.forEach(ps => { if (pb[ps.id]) Object.assign(ps, pb[ps.id]); }));
+  /* 4.1: notes, oldest first, keyed "<program>|<item or empty>". */
+  notes = {};
+  (ntRes && !ntRes.error ? (ntRes.data||[]) : []).forEach(n => {
+    const k = n.program_id + "|" + (n.item || ""); (notes[k] = notes[k] || []).push(n); });
   sigs = {};
   (agRes && !agRes.error ? (agRes.data||[]) : []).forEach(r => { if (!sigs[r.program_speaker_id]) sigs[r.program_speaker_id] = r; });
   const dx = {};
@@ -3722,15 +3733,24 @@ function renderDetail(){
   const deadlinePanel = p.archived ? "" : '<section class="panel" id="deadlines-panel"><p class="panel-head"><span>Deadlines</span>'+
     '<button class="mini" data-icsall="'+p.id+'">Add all to calendar</button></p>'+
     '<div class="dk-scroll"><table class="dk dl-t"><thead><tr><th>Due</th><th>What</th><th>Status</th><th>In</th><th>Still owed by</th><th></th></tr></thead><tbody>'+
-    dls.map(d => '<tr class="dl-row"><td class="c-date">'+esc(FMT_SHORT.format(d.due))+"</td>"+
+    dls.map(d => { const nn = notesFor(p.id, d.item).length, isOpen = view.noteOpen === d.item;
+      return '<tr class="dl-row"><td class="c-date">'+esc(FMT_SHORT.format(d.due))+"</td>"+
       '<td class="c-task">'+esc(d.label)+(d.type.scope==="program" ? ' <span class="sp-meta">one per program</span>' : "")+"</td>"+
       '<td><span class="tier t-'+d.tier+'">'+esc(tierLabel(d.tier))+"</span></td>"+
       '<td class="c-by">'+(d.noSpeakers ? "—" : d.done+" of "+d.total)+"</td>"+
       '<td class="c-by">'+(d.noSpeakers ? "no speakers yet" : esc(d.missing.join(", ")) || "—")+"</td>"+
       '<td class="dl-acts"><button class="mini" data-ics="'+p.id+"|"+d.item+'">Add to calendar</button>'+
         (d.tier !== "complete" && d.tier !== "na" && d.rows.length
-          ? '<button class="mini" data-nnprog="'+p.id+"|"+d.item+'">Not needed…</button>' : "")+"</td></tr>").join("")+
+          ? '<button class="mini" data-nnprog="'+p.id+"|"+d.item+'">Not needed…</button>' : "")+
+        '<button class="mini" data-ntopen="'+d.item+'" aria-expanded="'+isOpen+'">'+(nn ? "Notes ("+nn+")" : "Notes")+"</button>"+
+        "</td></tr>"+
+      (isOpen ? '<tr class="nt-row"><td colspan="6">'+noteThread(p.id, d.item)+"</td></tr>" : ""); }).join("")+
     "</tbody></table></div></section>";
+
+  /* 4.1: the program's own running notes */
+  const notesPanel = '<section class="panel" id="notes-panel"><p class="panel-head"><span>Notes</span>'+
+    "<span>"+notesFor(p.id, null).length+" on this program · each deliverable has its own under Deadlines</span></p>"+
+    noteThread(p.id, null)+"</section>";
 
   /* what speakers have sent in */
   const inboxPanel = submissionsPanel(p);
@@ -3747,7 +3767,7 @@ function renderDetail(){
 
   return chrome('<button class="back" data-back>← All programs</button>'+head+statsPrompt+
     (needsStats ? statsPanel : "")+
-    catPanel+speakersPanel+deadlinePanel+inboxPanel+pkgPanel+(needsStats ? "" : statsPanel)+docket+historyPanel(p.id));
+    catPanel+speakersPanel+deadlinePanel+notesPanel+inboxPanel+pkgPanel+(needsStats ? "" : statsPanel)+docket+historyPanel(p.id));
 }
 
 function editProgramForm(p){
@@ -4039,6 +4059,40 @@ function markNotNeeded(ids, what){
 }
 const markNeeded = id => mutate(() => sb.from("deliverables")
   .update({ not_needed:false, not_needed_reason:"" }).eq("id", id), "Needed again");
+
+/* ---- notes (4.1) ----
+   A running log on every program and every deliverable type. The author is
+   stamped by the database; you can delete your own note, nobody else's, and
+   nobody can reword one. */
+const notesFor = (pid, item) => notes[pid + "|" + (item || "")] || [];
+function noteThread(pid, item){
+  const list = notesFor(pid, item), key = pid + "|" + (item || "");
+  return '<div class="nt-thread">'+(list.length ? list.map(n =>
+      '<div class="sc-c"><p class="sc-who">'+esc(personLabel(n.author) || "someone")+
+      '<span class="sc-when">'+esc(FMT_LOG.format(new Date(n.created_at)))+"</span>"+
+      (isMine(n.author) ? '<button class="sc-del" data-ntdel="'+esc(n.id)+'">Delete</button>' : "")+
+      '</p><p class="sc-body">'+esc(n.body)+"</p></div>").join("")
+    : '<p class="sc-none">No notes yet.</p>')+
+    '<div class="sc-add"><textarea id="nt-body-'+esc(key.replace("|","-"))+'" rows="2" aria-label="Add a note" '+
+    'placeholder="What happened, what was agreed, what is next"></textarea>'+
+    '<button class="btn primary" data-ntadd="'+esc(key)+'">Add note</button></div></div>';
+}
+/* The latest note, as one line, for the dashboard's expanded row. */
+function latestNote(pid, item, programLevel){
+  const list = notesFor(pid, programLevel ? null : item);
+  const n = list[list.length - 1];
+  if (!n) return "";
+  return '<div class="nt-latest'+(programLevel?" nt-prog":"")+'"><span class="nt-lbl">'+(programLevel ? "Latest program note" : "Note")+
+    "</span> \u201c"+esc(trunc(n.body))+"\u201d \u2014 "+esc(personLabel(n.author)||"someone")+", "+
+    esc(FMT_LOG.format(new Date(n.created_at)))+"</div>";
+}
+async function addNote(key){
+  const [program_id, item] = key.split("|");
+  const body = (document.getElementById("nt-body-"+key.replace("|","-"))?.value || "").trim();
+  if (!body) { toast("Write the note first", true); return; }
+  if (body.length > 4000) { toast("That note is too long — keep it under 4,000 characters", true); return; }
+  await mutate(() => sb.from("notes").insert({ program_id, item: item || null, body }), "Note added");
+}
 
 /* ---- featured speaker card (3.6) ----
    One click: a 1080×1080 image for social posts — headshot, name, title,
@@ -4512,7 +4566,7 @@ function wire(){
 
   on("[data-open]","click",(el,e)=>{ e.stopPropagation();
     const id = el.getAttribute("data-open");
-    view={ ...view, name:"detail", id, edit:false, editSpeaker:null, editStats:false };
+    view={ ...view, name:"detail", id, edit:false, editSpeaker:null, editStats:false, noteOpen:null };
     /* Opening a program is looking at its submissions (1.3). */
     seenAtOpen[id] = lastSeen(id); markSeen(id);
     history = [];
@@ -4701,6 +4755,11 @@ function wire(){
     view={ ...view, cat: el.getAttribute("data-catfilter") || null }; render(); });
 
   on("[data-sigpdf]","click",el=>downloadSignedPdf(el.getAttribute("data-sigpdf")));
+  on("[data-ntadd]","click",el=>addNote(el.getAttribute("data-ntadd")));
+  on("[data-ntopen]","click",el=>{ const it = el.getAttribute("data-ntopen");
+    view={ ...view, noteOpen: view.noteOpen===it ? null : it }; render(); });
+  on("[data-ntdel]","click",el=>{ if (confirm("Delete your note?"))
+    mutate(()=>sb.from("notes").delete().eq("id", el.getAttribute("data-ntdel")), "Note deleted"); });
   on("[data-feature]","click",el=>exportFeatured(el.getAttribute("data-feature")));
   on("[data-dl]","click",el=>
     downloadUpload(el.getAttribute("data-dl"), el.getAttribute("data-fn")));

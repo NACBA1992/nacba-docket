@@ -416,3 +416,11 @@ Chromium through Playwright (skipped where it is not installed), because a
 stub canvas would accept anything: the result must be a 1080 × 1080 PNG on
 NACBA navy with the photo actually in the circle. Set `CARD_SHOT=/path.png`
 to keep the image it drew and look at it.
+
+    node test/notes.js
+
+4.1, notes. The insert payload is read back to prove the browser never
+sends an author (`migrations.js` proves the database stamps it even when
+one is sent). Delete appears on your own note only, matching RLS; a note
+with markup in it is rendered as text; the dashboard's expanded row shows
+only the latest note, not the thread.
