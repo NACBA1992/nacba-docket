@@ -336,3 +336,12 @@ was an upsert, and the table's RLS allows update only — Postgres checks the
 INSERT policy even for `ON CONFLICT DO UPDATE`, so every change would have
 been refused. `migrations.js` now pins that the upsert fails and the update
 the app sends succeeds.
+
+    node test/notneeded.js
+
+2.4, not needed. Checks it leaves every count it should (N of M, the
+package gap, the tier, the per-speaker "in hand"), that a blank reason and
+Cancel both write nothing, and that "for the whole program" marks every open
+row of that type. In `migrations.js`: the database refuses not-needed
+without a reason, trims and stamps it, tells the speaker's packet, and
+clears both on undo.

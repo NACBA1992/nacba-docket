@@ -37,5 +37,10 @@ ok('a co-panelist\'s outline covers this speaker too',
    /received from a co-panelist/.test(H.slice(html(),'Written materials — due','</span></span>')));
 ok('but a co-panelist\'s bio does not', !/received/.test(H.slice(html(),'Biography and headshot','</span></span>')));
 
+console.log('\n2.4 not needed, as the speaker sees it:');
+render(packet({deliverables:[{item:'powerpoint',received:false,scope:'program',program_received:false,not_needed:true,not_needed_reason:'No slides'}]}));
+ok('an item marked not needed says so, and is not "awaiting"',
+   /not needed/.test(H.slice(html(),'PowerPoint — due','</span></span>')) && !/awaiting/.test(H.slice(html(),'PowerPoint — due','</span></span>')));
+
 module.exports={packet};
 if(require.main===module) H.done();

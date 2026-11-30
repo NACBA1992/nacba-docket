@@ -186,6 +186,15 @@ setting per deliverable type, on **Assignments → Defaults and deliverables**
 every type, so switching a type only changes how the rows are counted and can
 be switched back without losing anything.
 
+**Not needed.** Any single deliverable can be marked **Not needed…** from the
+program page — a judge who sends no photo, a panelist added after the outline
+went out — with a short reason, which the database requires and stamps with
+who and when. It then leaves every count (N of M, Needs attention, tiers) and
+shows as "not needed", with the reason, on the program page and in the
+speaker's own packet. A per-program type (outline, slides) can be marked not
+needed for the whole program from the Deadlines panel. **Needed after all**
+undoes it.
+
 ## Default assignments
 
 **Assignments → Default assignments** holds who a new program gets in each

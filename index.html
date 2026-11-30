@@ -384,6 +384,9 @@
   .rv input{width:14px;height:14px;accent-color:var(--accent);margin:0}
   .rv-by{color:var(--faint)}
   .sub-legacy{color:var(--faint);font-style:italic}
+  .sub-item.nn{opacity:.8;background:var(--surface-2)}
+  .pk-nn{font-size:.74rem;color:var(--faint)}
+  .dl-acts{white-space:nowrap}
   .sub-bar-quiet{background:var(--surface-2);color:var(--muted);font-weight:400}
   .sub-bar{display:flex;justify-content:space-between;align-items:center;
     gap:1rem;flex-wrap:wrap;margin-bottom:.9rem;padding:.6rem .75rem;
@@ -859,7 +862,7 @@ async function loadData() {
     sb.from("programs").select("id, start_time, duration_minutes"),
     /* Likewise the deliverable columns this build adds (1.3: how it arrived,
        and the reviewed tick). Without them every box reads as before. */
-    sb.from("deliverables").select("id, received_via, reviewed, reviewed_by, reviewed_at"),
+    sb.from("deliverables").select("id, received_via, reviewed, reviewed_by, reviewed_at, not_needed, not_needed_reason, not_needed_by"),
     /* 1.4 / 3.5: the vendor flag, likewise on its own. */
     sb.from("speakers").select("id, is_vendor, vendor_note"),
     sb.from("role_defaults").select("id, role, email, effective_from").order("effective_from"),
@@ -1970,6 +1973,8 @@ function submissions(ps){
     return { item:it.id, label:it.label, ticked, received: ticked || !!at,
              legacy: !!at && !ticked && !!dl, via: (dl && dl.received_via) || "",
              reviewed: !!(dl && dl.reviewed), reviewedBy: (dl && dl.reviewed_by) || "",
+             notNeeded: !!(dl && dl.not_needed), nnReason: (dl && dl.not_needed_reason) || "",
+             nnBy: (dl && dl.not_needed_by) || "",
              delivId: dl ? dl.id : null, at, how, file, text,
              speakerId: sid, name: ps.speakers?.full_name || "" };
   });
@@ -3256,12 +3261,18 @@ function submissionsPanel(p){
     const subs = submissions(ps);
     const sid  = ps.speakers?.id;
     const name = ps.speakers?.full_name || "";
-    const inHand = subs.filter(x => x.received).length;
+    const inHand = subs.filter(x => x.received && !x.notNeeded).length;
+    const nnCount = subs.filter(x => x.notNeeded).length;
     const latest = subs.map(x => x.at).filter(Boolean)
       .sort((a,b) => String(b).localeCompare(String(a)))[0];
     const fresh = subs.some(x => isNew(x.at, p.id));
 
     const cards = subs.map(x => {
+      /* 2.4: not needed reads as such, with its reason, and can be undone. */
+      if (x.notNeeded) return '<div class="sub-item nn">'+
+        '<div class="sub-it-label">'+esc(x.label)+' <span class="chip">not needed</span></div>'+
+        '<div class="sub-it-meta">'+esc(x.nnReason)+(x.nnBy ? " \u00b7 "+esc(personLabel(x.nnBy)) : "")+"</div>"+
+        '<div class="sub-acts"><button class="mini" data-nnundo="'+esc(x.delivId)+'">Needed after all</button></div></div>';
       const cls = !x.received ? "missing" : "has";
       let acts = "";
       if (x.at && x.item === "headshot" && x.text) {
@@ -3287,6 +3298,8 @@ function submissionsPanel(p){
           (x.reviewed ? " checked" : "")+'> Reviewed'+
           (x.reviewed && x.reviewedBy ? ' <span class="rv-by">by '+esc(personLabel(x.reviewedBy))+"</span>" : "")+
           "</label>" : "";
+      if (!x.received && x.delivId) acts += '<button class="mini" data-nn="'+esc(x.delivId)+'" data-what="'+
+        esc(x.label+" from "+name)+'">Not needed…</button>';
       return '<div class="sub-item '+cls+'">'+
         '<div class="sub-it-label">'+esc(x.label)+
           (x.received ? ' <span class="chip chip-ok">\u2713 received</span>' : "")+
@@ -3301,7 +3314,7 @@ function submissionsPanel(p){
     return '<div class="sub-row"><div class="sub-head"><div>'+
       '<div class="sp-name">'+esc(name)+
         (fresh ? ' <span class="chip chip-new">NEW</span>' : "")+"</div>"+
-      '<div class="sp-meta">'+inHand+" of "+subs.length+" in hand"+
+      '<div class="sp-meta">'+inHand+" of "+(subs.length-nnCount)+" in hand"+(nnCount ? " \u00b7 "+nnCount+" not needed" : "")+
         (latest ? " \u00b7 last arrived "+esc(FMT_LOG.format(new Date(latest))) : "")+
       "</div></div></div>"+
       '<div class="sub-items">'+cards+"</div></div>";
@@ -3406,6 +3419,7 @@ function renderDetail(){
         const dl=(ps.deliverables||[]).find(x=>x.item===it.id);
         if (!dl) return "<td>—</td>";
         const x=subs.find(y=>y.item===it.id);
+        if (x && x.notNeeded) return '<td class="ev"><span class="pk-nn" title="Not needed: '+esc(x.nnReason)+'">n/a</span></td>';
         const mark = (x && x.legacy)
           ? '<span class="ev-mark" title="Sent in the portal before receipts were automatic \u2014 counted as received">\u25b8</span>' : "";
         return '<td class="ev"><input type="checkbox" data-deliv="'+dl.id+'"'+(dl.received?" checked":"")+
@@ -3490,7 +3504,9 @@ function renderDetail(){
       '<td><span class="tier t-'+d.tier+'">'+esc(tierLabel(d.tier))+"</span></td>"+
       '<td class="c-by">'+(d.noSpeakers ? "—" : d.done+" of "+d.total)+"</td>"+
       '<td class="c-by">'+(d.noSpeakers ? "no speakers yet" : esc(d.missing.join(", ")) || "—")+"</td>"+
-      '<td><button class="mini" data-ics="'+p.id+"|"+d.item+'">Add to calendar</button></td></tr>').join("")+
+      '<td class="dl-acts"><button class="mini" data-ics="'+p.id+"|"+d.item+'">Add to calendar</button>'+
+        (d.tier !== "complete" && d.tier !== "na" && d.rows.length
+          ? '<button class="mini" data-nnprog="'+p.id+"|"+d.item+'">Not needed…</button>' : "")+"</td></tr>").join("")+
     "</tbody></table></div></section>";
 
   /* what speakers have sent in */
@@ -3761,6 +3777,25 @@ async function addSpeaker(programId, opts){
     });
   }, "Speaker added with package items");
 }
+
+/* ---- not needed (2.4) ----
+   One deliverable, or for a whole program every row of one type. A reason
+   is required (the database refuses one without), and kept short. */
+function askReason(what){
+  const r = window.prompt("Why is "+what+" not needed? (a few words — this is kept)", "");
+  if (r === null) return null;
+  const t = r.trim().slice(0, 200);
+  if (!t) { toast("Say why in a few words, so the record makes sense later", true); return null; }
+  return t;
+}
+function markNotNeeded(ids, what){
+  const reason = askReason(what);
+  if (!reason || !ids.length) return;
+  return mutate(() => sb.from("deliverables").update({ not_needed:true, not_needed_reason:reason }).in("id", ids),
+    "Marked not needed");
+}
+const markNeeded = id => mutate(() => sb.from("deliverables")
+  .update({ not_needed:false, not_needed_reason:"" }).eq("id", id), "Needed again");
 
 /* ---- the merge screen (1.5) ---- */
 const MERGE_FIELDS = [
@@ -4195,6 +4230,14 @@ function wire(){
       return;
     mutate(()=>sb.from("deliverables").update({ received:true, received_via:"upload",
       received_on: new Date().toISOString().slice(0,10) }).in("id", ids), "Recorded as received");
+  });
+  on("[data-nn]","click",el=>markNotNeeded([el.getAttribute("data-nn")], el.getAttribute("data-what")||"this"));
+  on("[data-nnundo]","click",el=>markNeeded(el.getAttribute("data-nnundo")));
+  on("[data-nnprog]","click",el=>{
+    const [pid,item] = (el.getAttribute("data-nnprog")||"").split("|");
+    const p = programs.find(x => x.id === pid); if (!p) return;
+    const d = programDeliverables(p).find(x => x.item === item); if (!d) return;
+    markNotNeeded(d.rows.filter(r => !r.done && !r.na).map(r => r.delivId), "the "+d.label.toLowerCase()+" for this program");
   });
   on("[data-review]","change",el=>mutate(()=>sb.from("deliverables")
     .update({ reviewed: !!el.checked }).eq("id", el.getAttribute("data-review"))));

@@ -90,6 +90,8 @@ begin
                -- added in this build (2.3): one per program, and whether any
                -- speaker on the program has already sent it
                'scope', public.deliverable_scope(d.item),
+               -- added in this build (2.4)
+               'not_needed', d.not_needed, 'not_needed_reason', d.not_needed_reason,
                'program_received', exists (
                   select 1 from deliverables d2
                     join program_speakers ps2 on ps2.id = d2.program_speaker_id
@@ -508,3 +510,61 @@ returns text language sql stable security definer set search_path = public as $$
   select coalesce((select scope from deliverable_types where item = p_item),
                   case when p_item in ('outline','powerpoint') then 'program' else 'speaker' end);
 $$;
+
+
+-- ============================================================
+--  2.4  "Not needed", with a reason
+--  Any single deliverable can be marked not needed — a judge who will not
+--  send slides, a panelist added after the outline went out. It then
+--  leaves every count. A reason is required, so a year later the row still
+--  says why; who and when are stamped by the database.
+-- ============================================================
+
+alter table deliverables add column if not exists not_needed        boolean not null default false;
+alter table deliverables add column if not exists not_needed_reason text    not null default '';
+alter table deliverables add column if not exists not_needed_by     text    not null default '';
+alter table deliverables add column if not exists not_needed_at     timestamptz;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'deliverables_not_needed_reason') then
+    alter table deliverables add constraint deliverables_not_needed_reason
+      check (not not_needed or length(btrim(not_needed_reason)) between 1 and 200);
+  end if;
+end $$;
+
+-- stamp_deliverable (1.3) learns the who-and-when of "not needed".
+create or replace function public.stamp_deliverable()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.received is distinct from old.received then
+    if new.received then
+      new.received_on  := coalesce(new.received_on, current_date);
+      new.received_via := coalesce(nullif(new.received_via, ''), 'staff');
+    else
+      new.received_on  := null;
+      new.received_via := '';
+    end if;
+  end if;
+  if new.reviewed is distinct from old.reviewed then
+    if new.reviewed then
+      new.reviewed_at := now();
+      new.reviewed_by := coalesce(nullif(auth.jwt() ->> 'email', ''), '');
+    else
+      new.reviewed_at := null;
+      new.reviewed_by := '';
+    end if;
+  end if;
+  if new.not_needed is distinct from old.not_needed then
+    if new.not_needed then
+      new.not_needed_at := now();
+      new.not_needed_by := coalesce(nullif(auth.jwt() ->> 'email', ''), '');
+      new.not_needed_reason := btrim(new.not_needed_reason);
+    else
+      new.not_needed_at := null;
+      new.not_needed_by := '';
+      new.not_needed_reason := '';
+    end if;
+  end if;
+  return new;
+end $$;

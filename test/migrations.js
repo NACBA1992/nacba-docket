@@ -276,6 +276,18 @@ try {
   ok('nor can anyone invent a type', /ERROR/.test(one(`insert into deliverable_types (item) values ('cake')`)));
   one(`update deliverable_types set scope='program' where item='outline'`,'staff');
 
+  /* ---------------- 2.4 not needed ---------------- */
+  console.log('\n2.4 not needed:');
+  const NN=`where program_speaker_id='00000000-0000-0000-0000-0000000000c2' and item='headshot'`;
+  ok('not needed without a reason is refused', /violates check constraint/.test(one(`update deliverables set not_needed=true ${NN}`,'staff')));
+  one(`update deliverables set not_needed=true, not_needed_reason='  Judge: no photos  ' ${NN}`,'staff');
+  ok('with one, it is kept (trimmed) and who is stamped',
+     one(`select not_needed_reason||'|'||not_needed_by from deliverables ${NN}`)==='Judge: no photos|coord@example.org');
+  const pkn=JSON.parse(one(`select speaker_packet('tok_bbbbbbbbbbbbbbbbbbbbbbbb')->'deliverables'`,'anon')).find(d=>d.item==='headshot');
+  ok('the speaker\'s packet is told', pkn.not_needed===true && pkn.not_needed_reason==='Judge: no photos');
+  one(`update deliverables set not_needed=false ${NN}`,'staff');
+  ok('undoing clears the reason and the stamp', one(`select not_needed_reason||'|'||not_needed_by from deliverables ${NN}`)==='|');
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();
