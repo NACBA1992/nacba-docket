@@ -307,3 +307,12 @@ long enough to fold), an all-day DTSTART, escaped commas and semicolons —
 an unescaped comma in a title silently truncates the field in Outlook — the
 checklist, and a stable UID. The link inside it is then proved by booting
 the app with `#p=<id>` in the address and checking where it lands.
+
+    node test/tiers.js
+
+2.1, urgency tiers. Every boundary in the decision table is tested a day
+either side with the clock pinned. Then each consumer — task status, gates,
+Needs attention, the roll-up, the cards, the docket rows, the calendar — is
+checked with fixtures that differ only in tier, so a screen keeping its own
+idea of "soon" fails here. A last check greps the source: `<= 7` appears
+once, inside `tierOf`.

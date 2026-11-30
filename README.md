@@ -106,6 +106,25 @@ ever one is read out.
 programs start near the top of the screen. Open it for the program-by-program list.
 That choice is remembered too.
 
+## How urgent something is
+
+One function, `tierOf()` in `index.html`, decides the urgency of every open
+deliverable and task, and every screen that colours by urgency asks it — the
+cards, the docket rows and gates, the calendar, Needs attention and the
+dashboard:
+
+| Tier | When |
+| --- | --- |
+| **Overdue** | the due date has passed |
+| **Urgent** | due within 7 days, or the program itself is within 14 days |
+| **Coming up** | due within 30 days |
+| **Later** | more than 30 days out |
+| **Complete** / **Not needed** | done, or marked not needed |
+
+Red is used for Overdue and Urgent only. A program that has already been held
+is never red: anything still open on it shows grey. Urgent items count toward
+Needs attention along with the overdue ones.
+
 ## Deadlines, and putting them in Outlook
 
 Each program page has a **Deadlines** panel: every deliverable, its due date,

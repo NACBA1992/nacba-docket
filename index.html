@@ -441,7 +441,10 @@
   tr.done td.c-off{color:var(--faint)}
   tr.late td.c-date{color:var(--critical);font-weight:600}
   tr.late td.c-off{color:var(--critical)}
-  tr.soon td.c-date{color:var(--warn);font-weight:600}
+  /* tiers (2.1): urgent is red like overdue; coming up is amber; held grey */
+  tr.t-urgent td.c-date{color:var(--critical);font-weight:600}
+  tr.t-soon td.c-date{color:var(--warn);font-weight:600}
+  tr.t-held td.c-date{color:var(--faint)}
   .gate-mark{font-size:.7rem;color:var(--critical);
     margin-left:.5rem;white-space:nowrap}
   tr.done .gate-mark{color:var(--faint)}
@@ -1622,15 +1625,19 @@ async function copyInvitation(p, ps) {
 const isPast = p => parseISO(p.event_date) < todayUTC();
 const speakersOk = p => p.program_speakers.length>0 &&
   p.program_speakers.every(ps => ps.confirmation==="confirmed");
+/* Tasks take their urgency from tierOf() like everything else (2.1).
+   taskStatus keeps its old four words for the code that reads them —
+   late is Overdue, soon is Urgent — so a held program's open task is no
+   longer "late": it is grey, never red. */
+const taskDue  = (p,t) => addDays(parseISO(p.event_date), t.offset_days);
+const taskTier = (p,t) => tierOf({ done: !!t.done, due: taskDue(p,t), event: parseISO(p.event_date) });
 function taskStatus(p,t){
-  const due=addDays(parseISO(p.event_date),t.offset_days), now=todayUTC();
-  if (t.done) return "done";
-  if (due<now) return "late";
-  return diffDays(now,due)<=7 ? "soon" : "open";
+  const r = taskTier(p,t);
+  return r==="complete" ? "done" : r==="overdue" ? "late" : r==="urgent" ? "soon" : "open";
 }
 function gateState(p,key){
   if (key==="speakers") return speakersOk(p) ? "done"
-    : (addDays(parseISO(p.event_date),-35)<todayUTC() ? "late":"open");
+    : (tierOf({ done:false, due:addDays(parseISO(p.event_date),-35), event:parseISO(p.event_date) })==="overdue" ? "late":"open");
   const t=p.tasks.find(x=>x.gate_key===key);
   if (!t) return "open";
   const st=taskStatus(p,t);
@@ -1643,13 +1650,21 @@ const lateCount = p => p.tasks.filter(t=>taskStatus(p,t)==="late").length;
    counts nothing until the date has passed. Read from submissions(), the same
    facts the panel shows, rather than from the checkboxes: an item that has
    arrived and not been ticked is not outstanding. */
+/* Since 2.1 this counts per deliverable type, each against its own due
+   date through tierOf(), so an outline is not "outstanding" a week before it
+   is due just because the bio's date has passed. Asked without the event
+   date on purpose: this is "is it past due", which the roll-up only ever
+   asks of programs still to come. */
 function packageGap(p){
-  if (!p.program_speakers.length) return 0;
-  if (addDays(parseISO(p.event_date),-21) > todayUTC()) return 0;
-  /* Only items that have a deliverables row: where there is none the grid
-     shows a dash and there is nothing being tracked to be outstanding. */
-  return p.program_speakers.reduce((n,ps) =>
-    n + submissions(ps).filter(x => x.delivId && !x.at && !x.ticked).length, 0);
+  return programDeliverables(p).reduce((n,d) =>
+    n + (tierOf({ done:false, due:d.due }) === "overdue" ? d.missingCount : 0), 0);
+}
+/* Open items in the Urgent tier: due within 7 days, or the program itself
+   within 14. Red, so they belong in Needs attention with the overdue. */
+function urgentCount(p){
+  if (isPast(p)) return 0;
+  return programDeliverables(p).reduce((n,d) => n + (d.tier === "urgent" ? d.missingCount : 0), 0) +
+         p.tasks.filter(t => taskTier(p,t) === "urgent").length;
 }
 
 /* ================= urgency (1.8, 2.1) =================
@@ -1711,7 +1726,7 @@ function programDeliverables(p){
     const rows = subsBy.map(({ps, subs}) => {
       const x = subs.find(y => y.item === t.item) || {};
       return { ps, name: ps.speakers?.full_name || "", done: !!x.received, na: !!x.notNeeded, delivId: x.delivId };
-    }).filter(r => r.delivId || !r.done);
+    }).filter(r => r.delivId);   /* no deliverables row: nothing is being tracked */
     const live = rows.filter(r => !r.na);
     let done, total, missing;
     if (t.scope === "program") {
@@ -1725,7 +1740,8 @@ function programDeliverables(p){
     }
     const notNeeded = rows.length > 0 && !live.length;
     const complete = total > 0 && done === total;
-    return { type:t, item:t.item, label:t.label, short:t.short, due, total, done, missing, rows,
+    const missingCount = total - done;
+    return { type:t, item:t.item, label:t.label, short:t.short, due, total, done, missing, missingCount, rows,
              noSpeakers: !p.program_speakers.length, notNeeded,
              tier: tierOf({ done: complete, notNeeded, due, event: ev }) };
   });
@@ -1795,6 +1811,15 @@ function downloadIcs(events, name){
                             : events.length + " deadlines saved — open the file to add them to Outlook");
 }
 
+/* The worst tier of anything still open on a program — what its card, and
+   its dashboard row, are coloured by. */
+function programTier(p){
+  const open = programDeliverables(p).map(d => d.tier)
+    .concat(p.tasks.map(t => taskTier(p,t)))
+    .filter(t => t !== "complete" && t !== "na");
+  return open.length ? worstTier(open) : "complete";
+}
+
 function alertsFor(p){
   if (isPast(p)) return [];
   const out=[];
@@ -1805,6 +1830,8 @@ function alertsFor(p){
   if (g) out.push(g+(g===1?" package item outstanding":" package items outstanding"));
   const n=lateCount(p);
   if (n) out.push(n+(n===1?" task overdue":" tasks overdue"));
+  const u=urgentCount(p);
+  if (u) out.push(u+(u===1?" item urgent":" items urgent"));
   return out;
 }
 
@@ -1812,18 +1839,20 @@ function alertsFor(p){
    "which programs". Counted from the same facts alertsFor reads rather than
    by parsing its sentences, so the two cannot drift apart. */
 function alertRollup(list){
-  let noSpk=0, unconf=0, noDesc=0, late=0, gap=0;
+  let noSpk=0, unconf=0, noDesc=0, late=0, gap=0, urg=0;
   list.forEach(p => {
     if (!p.program_speakers.length) noSpk++;
     else if (!speakersOk(p)) unconf++;
     if (!p.description) noDesc++;
     gap  += packageGap(p);
     late += lateCount(p);
+    urg  += urgentCount(p);
   });
   return [[noSpk,"without speakers"],[unconf,"awaiting confirmation"],
           [noDesc,"without a description"],
           [gap, gap===1 ? "package item outstanding" : "package items outstanding"],
-          [late, late===1 ? "task overdue" : "tasks overdue"]]
+          [late, late===1 ? "task overdue" : "tasks overdue"],
+          [urg, urg===1 ? "item urgent" : "items urgent"]]
     .filter(r => r[0]>0).map(r => r[0]+" "+r[1]);
 }
 
@@ -2948,6 +2977,7 @@ function renderSeason(){
 function card(p){
   const d=parseISO(p.event_date), days=diffDays(todayUTC(),d);
   const past=days<0, late=lateCount(p), urgent=!past&&alertsFor(p).length>0;
+  const tier = p.archived ? "" : programTier(p);
   const daysTxt = past?Math.abs(days)+" days ago":(days===0?"Today":days+" days out");
   const sp = p.program_speakers.length
     ? p.program_speakers.map(ps=>'<span class="sp"><span class="sp-dot'+
@@ -2959,6 +2989,7 @@ function card(p){
   return '<button class="card'+(past?" is-past":"")+(urgent?" is-urgent":"")+'" data-open="'+p.id+
     '"><div class="card-top"><span class="card-date">'+esc(FMT_CARD.format(d))+
     '</span><span class="card-days'+(!past&&days<=35?" soon":"")+'">'+esc(daysTxt)+
+    (["overdue","urgent","soon"].includes(tier) ? ' <span class="tier t-'+tier+'">'+esc(tierLabel(tier))+"</span>" : "")+
     "</span></div><h3>"+esc(p.title)+"</h3>"+'<div class="speakers-line">'+sp+"</div>"+
     ((progCats[p.id]||[]).length
       ? '<div class="cat-tags">'+(progCats[p.id]||[]).map(id=>
@@ -3190,8 +3221,8 @@ function renderDetail(){
 
   /* docket */
   const dkRows=p.tasks.map(t=>{
-    const st=taskStatus(p,t), due=addDays(parseISO(p.event_date),t.offset_days);
-    return '<tr class="'+st+'"><td class="c-check"><input type="checkbox" data-task="'+t.id+'"'+
+    const st=taskStatus(p,t), tr=taskTier(p,t), due=addDays(parseISO(p.event_date),t.offset_days);
+    return '<tr class="'+st+' t-'+tr+'"><td class="c-check"><input type="checkbox" data-task="'+t.id+'"'+
       (t.done?" checked":"")+' aria-label="'+esc(t.task)+'"></td><td class="c-off">'+
       offLabel(t.offset_days)+'</td><td class="c-date">'+esc(FMT_SHORT.format(due))+
       '</td><td class="c-task">'+esc(t.task)+(t.is_gate?'<span class="gate-mark">▪ gate</span>':"")+
