@@ -424,3 +424,21 @@ sends an author (`migrations.js` proves the database stamps it even when
 one is sent). Delete appears on your own note only, matching RLS; a note
 with markup in it is rendered as text; the dashboard's expanded row shows
 only the latest note, not the thread.
+
+## The quality pass
+
+    node test/qa.js
+    node test/screens.js
+
+`qa.js` pins what the quality pass tried to break: programs in 2099 and
+1999, a program with no speakers, a speaker on five programs, two people
+saving the same program, a near-duplicate added from the Speakers tab, and
+a signed-out person opening a link to a program. The database side —
+11 MB files, empty and non-base64 uploads, oversize names and notes, a
+revoked link against every speaker function, and which functions an
+anonymous visitor can call at all — is the "QA" block in `migrations.js`.
+
+`screens.js` opens every screen in real Chromium at 390 px and at 1280 px
+against `test/lib/fake-supabase.js` (fixture data; nothing leaves the
+machine) and fails if anything is wider than the window or a page throws.
+`SCREENS_OUT=/some/dir` keeps a screenshot of each. Needs Playwright.

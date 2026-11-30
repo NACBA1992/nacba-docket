@@ -455,6 +455,12 @@ begin
   return new;
 end $$;
 
+-- It returns a staff member's address, so anonymous visitors must not be
+-- able to call it (Supabase grants new functions to anon by default). The
+-- trigger below runs as the owner and is unaffected.
+revoke all on function public.role_default(text, date) from public, anon;
+grant execute on function public.role_default(text, date) to authenticated;
+
 drop trigger if exists trg_program_defaults on programs;
 create trigger trg_program_defaults after insert on programs
   for each row execute function public.apply_role_defaults();
@@ -515,6 +521,9 @@ returns text language sql stable security definer set search_path = public as $$
   select coalesce((select scope from deliverable_types where item = p_item),
                   case when p_item in ('outline','powerpoint') then 'program' else 'speaker' end);
 $$;
+-- Called from speaker_packet, which runs as the owner; nobody else needs it.
+revoke all on function public.deliverable_scope(text) from public, anon;
+grant execute on function public.deliverable_scope(text) to authenticated;
 
 
 -- ============================================================

@@ -420,6 +420,38 @@ try {
   ok('anonymous visitors see none', one(`select count(*) from notes`,'anon')==='0');
   ok('notes are not copied into the change log', one(`select count(*) from change_log where table_name='notes'`)==='0');
 
+  /* ---------------- QA: trying to break it ---------------- */
+  console.log('\nQA, from the database side:');
+  const T="'tok_aaaaaaaaaaaaaaaaaaaaaaaa'";
+  const big="encode(convert_to(repeat('x', 11*1024*1024),'UTF8'),'base64')";
+  ok('an 11 MB file is refused, with a way forward', /larger than 10 MB.*email it/.test(one(`select speaker_upload(${T},'outline','big.pdf','application/pdf',${big})->>'error'`,'anon')));
+  ok('an 11 MB headshot is refused', /"ok": false/.test(one(`select speaker_save_headshot(${T},'image/jpeg',${big})`,'anon')));
+  ok('an empty file is refused', /empty/.test(one(`select speaker_upload(${T},'outline','e.pdf','application/pdf','')->>'error'`,'anon')));
+  ok('garbage that is not base64 is refused, not stored', /could not be read/.test(one(`select speaker_upload(${T},'outline','x.pdf','application/pdf','%%%not base64%%%')->>'error'`,'anon')));
+  ok('a 300-character "legal name" is refused', /legal name/.test(one(`select speaker_sign_agreement(${T},repeat('a',300),true,'',repeat('Agreement text. ',40),'')->>'error'`,'anon')));
+  ok('a novel in the exceptions box is refused', /too long/.test(one(`select speaker_sign_agreement(${T},'Pat Example',true,repeat('x',6000),repeat('Agreement text. ',40),'')->>'error'`,'anon')));
+  ok('a 5,000-character note is refused', /violates check constraint/.test(one(`insert into notes (program_id, body) values ('00000000-0000-0000-0000-0000000000a1', repeat('x',5000))`,'staff')));
+  q(`update speaker_links set revoked=true where token=${T}`);
+  ok('a revoked link: the packet is gone', one(`select speaker_packet(${T}) is null`,'anon')==='t');
+  ['speaker_bio('+T+')', 'speaker_save_bio('+T+",'x','x','')", 'speaker_save_program_bio('+T+",'program','x','x',false)",
+   'speaker_sign_agreement('+T+",'Pat Example',true,'',repeat('Agreement text. ',40),'')",
+   'speaker_upload('+T+",'outline','a.pdf','application/pdf',encode('x'::bytea,'base64'))",
+   'speaker_save_headshot('+T+",'image/png',encode('x'::bytea,'base64'))",
+   'speaker_update_details('+T+",'f','a','p','s')"].forEach(call=>{
+    ok('a revoked link: '+call.split('(')[0]+' refuses', /no longer active|not recognized/i.test(one(`select ${call}->>'error'`,'anon')));
+  });
+  q(`update speaker_links set revoked=false where token=${T}`);
+  ok('every function this build added is either token-checked or closed to anonymous visitors',
+     one(`select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and has_function_privilege('anon', p.oid, 'execute')
+            and p.proname in ('merge_speakers','import_profiles_preview','import_profiles_apply','booking_from_token',
+                              'role_default','deliverable_scope','speaker_sign_agreement','speaker_save_program_bio')`)===
+       'speaker_save_program_bio,speaker_sign_agreement');
+  ok('so an anonymous visitor cannot read a staff address out of the defaults',
+     /permission denied/.test(one(`select role_default('coordinator', current_date)`,'anon')));
+  ok('and the packet, which uses deliverable_scope as the owner, still works for them',
+     one(`select speaker_packet('tok_aaaaaaaaaaaaaaaaaaaaaaaa')->'deliverables'->0->>'scope'`,'anon')!=='');
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

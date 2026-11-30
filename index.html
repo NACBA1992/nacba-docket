@@ -603,6 +603,17 @@
     .cal-d,.cal-months.is-q .cal-d{min-height:3rem}
     .hist-item{grid-template-columns:1fr}
     .sp-row{grid-template-columns:1fr;align-items:start}
+    /* Deadlines (1.8/1.9): on a phone each row is a small card, so who still
+       owes it and the buttons are on screen rather than scrolled off to the right. */
+    table.dl-t{min-width:0}
+    table.dl-t thead{display:none}
+    table.dl-t tr.dl-row{display:grid;grid-template-columns:auto 1fr auto;gap:.15rem .6rem;
+      padding:.55rem 0;border-bottom:1px solid var(--rule);align-items:baseline}
+    table.dl-t tr.dl-row td{border:none;padding:0}
+    table.dl-t tr.dl-row td:nth-child(4){grid-column:1}
+    table.dl-t tr.dl-row td:nth-child(5){grid-column:2/-1;white-space:normal}
+    table.dl-t td.dl-acts{grid-column:1/-1;white-space:normal;display:flex;flex-wrap:wrap;gap:.3rem}
+    table.dl-t tr.nt-row,table.dl-t tr.nt-row td{display:block}
   }
   @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -939,6 +950,11 @@ function renderGate(msg, kind) {
     e.preventDefault();
     const btn=e.target.querySelector("button"), email=val("email");
     btn.disabled=true; btn.textContent="Sending…";
+    /* A link to a program (#p=<id>, from a calendar entry) would be lost on the
+       way through the sign-in email, whose own link carries the session in
+       the fragment. Remember it here and open it after sign-in (QA). */
+    const want = /#p=([0-9a-zA-Z-]+)/.exec(window.location.hash || "");
+    if (want) setPref("wantProgram", want[1] + "|" + Date.now());
     const { error } = await sb.auth.signInWithOtp({ email,
       options:{ emailRedirectTo: window.location.href.split("#")[0] } });
     renderGate(error ? error.message : "Check "+email+" for your sign-in link. It expires in an hour.",
@@ -951,7 +967,7 @@ async function loadData() {
   const [pRes, sRes, lRes, uRes, cRes, pcRes, scRes, tRes, iRes, icRes, mRes, ppRes, sgRes,
          sgcRes, bRes, plRes, dxRes, vRes, rdRes, dtRes, pbRes, agRes, ntRes] = await Promise.all([
     sb.from("programs").select(`id, slug, event_date, title, description, note, kind,
-      archived, venue, location, store_url, recording_url,
+      archived, venue, location, store_url, recording_url, updated_at,
       program_speakers ( id, topic, confirmation, sort_order,
         speakers ( id, full_name, preferred_title, firm, address, email, phone, pronunciation,
                    headshot_location, bio_location, speaker_type, name_audio_at ),
@@ -1368,6 +1384,13 @@ async function addRosterSpeaker(){
   if (hit) {
     view = { ...view, speakerId: hit.id, q: "" };
     toast(name + " is already on the roster"); render(); return;
+  }
+  /* The same check as adding to a program (1.5): offer the near-match. */
+  const near = speakerMatches(name, "");
+  if (near.length && !confirm("Is this someone already on the roster?\n\n" +
+      near.map(m => "\u2022 " + m.s.full_name + (m.s.firm ? " (" + m.s.firm + ")" : "")).join("\n") +
+      "\n\nOK adds \u201c" + name + "\u201d as someone new. Cancel to look at them first.")) {
+    view = { ...view, q: name.split(/\s+/).slice(-1)[0] }; render(); return;
   }
   await mutate(() => sb.from("speakers").insert({ full_name: name }), name + " added");
 }
@@ -3960,15 +3983,27 @@ async function saveProgram(id){
   const minutes = readMinutes("ep-dur");
   if (minutes === null) { toast("Length is a whole number of minutes, such as 90 or 240", true); return; }
   view.edit=false;
+  /* Two people editing one program (QA): the save only lands if the program
+     has not changed since this form was opened. Otherwise nothing is
+     written, the newer version is loaded into the form, still open, and the
+     message says so: make the change again on top of theirs. */
+  const opened = (programs.find(x => x.id === id) || {}).updated_at;
   await mutate(async ()=>{
-    const a = await sb.from("programs").update({
+    let upd = sb.from("programs").update({
       event_date: date, title, kind: val("ep-kind") || "paid", duration_minutes: minutes,
       description: val("ep-desc"), note: val("ep-note"),
       venue: val("ep-venue"), location: val("ep-loc"),
       store_url: val("ep-store"), recording_url: val("ep-rec"),
       archived: !!document.getElementById("ep-archived")?.checked
     }).eq("id",id);
+    if (opened) upd = upd.eq("updated_at", opened);
+    const a = await upd.select("id");
     if (a.error) return a;
+    if (opened && Array.isArray(a.data) && a.data.length === 0) {
+      view.edit = true;
+      return { error: new Error("someone else changed this program while you had it open. Nothing of yours was " +
+        "saved; their version is loaded in the form. Make your change again and save.") };
+    }
     return await sb.from("program_people").upsert(
       PROGRAM_ROLES.map(r => ({ program_id:id, role:r.id, email: val("ep-pp-"+r.id) })),
       { onConflict: "program_id,role" });
@@ -4829,7 +4864,10 @@ async function boot(){
       return;
     }
     /* A link from a calendar entry (1.9): index.html#p=<program id>. */
-    const want = /#p=([0-9a-zA-Z-]+)/.exec(location.hash || "");
+    let want = /#p=([0-9a-zA-Z-]+)/.exec(location.hash || "");
+    const saved = (pref("wantProgram", "") || "").split("|");
+    if (!want && saved[0] && Date.now() - Number(saved[1]||0) < 24*3600*1000) want = [null, saved[0]];
+    if (saved[0]) setPref("wantProgram", "");
     if (want && programs.some(p => p.id === want[1])) {
       view = { ...view, name:"detail", id: want[1], edit:false, editSpeaker:null, editStats:false };
       loadHistory(want[1]).then(() => { if (view.name === "detail" && view.id === want[1]) render(); });

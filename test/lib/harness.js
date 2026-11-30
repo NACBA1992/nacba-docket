@@ -113,6 +113,7 @@ function installDom(href){
   global.window={scrollTo(){},scrollY:0,open:()=>null,addEventListener(){},print(){},
     ClipboardItem:null,prompt:()=>null};
   global.location={href:href||'https://docket.nacba.org/',hash:'',search:''};
+  global.window.location=global.location;
   const store={};
   global.localStorage={getItem:k=>(k in store?store[k]:null),setItem:(k,v)=>{store[k]=String(v)},
     removeItem:k=>{delete store[k]}};
