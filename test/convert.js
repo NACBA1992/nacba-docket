@@ -66,11 +66,31 @@ const ok=(n,c)=>lines.push((c?"ok   ":"FAIL ")+n);
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'nacba-convert-'));
 const file=path.join(tmp,'convert.html');
 fs.writeFileSync(file,page);
-const dom=execFileSync(CHROME,['--headless','--disable-gpu','--virtual-time-budget=8000',
+// Playwright, where it is installed, really waits for the checks to finish.
+// Otherwise headless Chrome's --dump-dom runs on virtual time, which does
+// not always wait for createImageBitmap; a page still reading "running" is
+// a slow start rather than a result, so that case gets two more goes.
+const outOf=dom=>(dom.match(/<pre id="out">([\s\S]*?)<\/pre>/)||[])[1]||'';
+function viaPlaywright(){
+  let pw; try { pw=require('playwright'); } catch(e){ return null; }
+  const script=`const {chromium}=require(${JSON.stringify(require.resolve('playwright'))});
+(async()=>{const b=await chromium.launch();const p=await b.newPage();
+await p.goto(${JSON.stringify('file://'+file)});
+await p.waitForFunction(()=>document.getElementById("out").textContent!=="running",null,{timeout:20000}).catch(()=>{});
+process.stdout.write(await p.content());await b.close();})();`;
+  try { return outOf(execFileSync(process.execPath,['-e',script],{encoding:'utf8',stdio:['ignore','pipe','ignore']})); }
+  catch(e){ return null; }
+}
+const dump=()=>execFileSync(CHROME,['--headless','--disable-gpu','--virtual-time-budget=8000',
+  '--no-first-run','--disable-background-networking','--disable-component-update',
   '--dump-dom','file://'+file],{encoding:'utf8',stdio:['ignore','pipe','ignore']});
+let out=viaPlaywright();
+if(out===null){
+  out=outOf(dump());
+  for(let n=0;n<2&&(out.trim()==='running'||!out.trim());n++) out=outOf(dump());
+}
 fs.rmSync(tmp,{recursive:true,force:true});
 
-const out=(dom.match(/<pre id="out">([\s\S]*?)<\/pre>/)||[])[1]||'';
 const text=out.replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').trim();
 console.log('headshot conversion, in a real browser:');
 text.split('\n').forEach(l=>console.log('    '+l));
