@@ -96,6 +96,15 @@ ok('zero, negative and fractions are refused',
   await saveProgram('p1');
   ok('a nonsense length saves nothing', !calls.some(c=>c.kind==='update'));
 
+  lengthCol=false; world([long]);
+  view={name:'season',tab:'programs',id:null,creating:true,edit:false}; render();
+  setVal('np-date','2027-04-01'); setVal('np-title','Long one'); setVal('np-dur','240');
+  calls.length=0; await createProgram();
+  const old=calls.find(c=>c.table==='programs'&&c.kind==='insert');
+  ok('against a database without the column yet, a new program is still created, without a length',
+     old && !('duration_minutes' in old.payload) && old.payload.title==='Long one');
+  lengthCol=true;
+
   const src=H.src('index.html');
   ok('loadData asks for the new columns in their own query, so an older database still opens',
      /sb\.from\("programs"\)\.select\("id, start_time, duration_minutes"\)/.test(src));

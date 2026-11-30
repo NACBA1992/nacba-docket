@@ -915,7 +915,7 @@ const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">
 const val = id => (document.getElementById(id)?.value ?? "").trim();
 
 let session=null, programs=[], roster=[], history=[], links={}, uploads={},
-    categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, roleDefaults=[], sigs={}, vendorCols=false, notes={}, busy=false;
+    categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, roleDefaults=[], sigs={}, vendorCols=false, notes={}, lengthCol=true, busy=false;
 let view = { name:"season", tab:"dashboard", id:null, edit:false, editSpeaker:null,
   creating:false, cat:null, speakerId:null, q:"", stype:null, editRoster:false,
   istatus:null, editIdea:null, editStats:false };
@@ -1026,6 +1026,9 @@ async function loadData() {
     program_speakers:(p.program_speakers||[]).sort((a,b)=>a.sort_order-b.sort_order),
     tasks:(p.tasks||[]).sort((a,b)=>a.offset_days-b.offset_days||a.seq-b.seq) }));
   const lengths = {};
+  /* Whether the database has the length column yet. Until the migration is
+     applied, creating or editing a program must not send it. */
+  lengthCol = !!(plRes && !plRes.error);
   (plRes && !plRes.error ? (plRes.data||[]) : []).forEach(r => { lengths[r.id] = r; });
   programs.forEach(p => { const l = lengths[p.id];
     if (l) { p.start_time = l.start_time; p.duration_minutes = l.duration_minutes; } });
@@ -3967,7 +3970,7 @@ async function createProgram(){
   if (minutes === null) { toast("Length is a whole number of minutes, such as 90 or 240", true); return; }
   await mutate(()=>sb.from("programs").insert({
     slug: slugFor(date,title), event_date: date, title,
-    kind: val("np-kind") || "paid", duration_minutes: minutes,
+    kind: val("np-kind") || "paid", ...(lengthCol ? { duration_minutes: minutes } : {}),
     description: val("np-desc"), note: val("np-note"),
     venue: val("np-venue"), location: val("np-loc"), store_url: val("np-store"),
     archived: !!document.getElementById("np-archived")?.checked
@@ -3990,7 +3993,7 @@ async function saveProgram(id){
   const opened = (programs.find(x => x.id === id) || {}).updated_at;
   await mutate(async ()=>{
     let upd = sb.from("programs").update({
-      event_date: date, title, kind: val("ep-kind") || "paid", duration_minutes: minutes,
+      event_date: date, title, kind: val("ep-kind") || "paid", ...(lengthCol ? { duration_minutes: minutes } : {}),
       description: val("ep-desc"), note: val("ep-note"),
       venue: val("ep-venue"), location: val("ep-loc"),
       store_url: val("ep-store"), recording_url: val("ep-rec"),
