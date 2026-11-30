@@ -250,7 +250,26 @@
   .cal-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--brand)}
   .cal-dot.is-urgent{background:var(--critical)}
   .cal-dot.is-done{background:var(--rule-strong)}
-  .cal-months.is-q .cal-ev{display:none!important}
+  /* deadlines (1.8): colour by tier, red only for overdue and urgent */
+  .cal-dl{display:block;width:100%;text-align:left;font-size:.68rem;line-height:1.25;border:none;
+    border-left:3px solid var(--rule-strong);border-radius:0 2px 2px 0;padding:.12rem .3rem;
+    background:var(--surface-2);color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  .cal-dl:hover{outline:1px solid var(--accent)}
+  .cal-dl.t-overdue,.cal-dl.t-urgent{background:var(--critical-soft);color:var(--critical);border-left-color:var(--critical)}
+  .cal-dl.t-soon{background:var(--warn-soft);color:var(--warn);border-left-color:var(--warn)}
+  .cal-dl.t-later{background:var(--accent-soft);color:var(--accent);border-left-color:var(--brand)}
+  .cal-dl.t-complete{background:var(--ok-soft);color:var(--ok);border-left-color:var(--ok)}
+  .cal-dl.t-held,.cal-dl.t-na{background:var(--surface-2);color:var(--faint);border-left-color:var(--rule-strong)}
+  .cal-dsq{border-radius:1px}
+  .cal-dsq.t-overdue,.cal-dsq.t-urgent{background:var(--critical)}
+  .cal-dsq.t-soon{background:var(--warn)} .cal-dsq.t-later{background:var(--brand)}
+  .cal-dsq.t-complete{background:var(--ok)} .cal-dsq.t-held,.cal-dsq.t-na{background:var(--rule-strong)}
+  .cal-li-d.t-overdue,.cal-li-d.t-urgent{color:var(--critical)} .cal-li-d.t-soon{color:var(--warn)}
+  .cal-li-d.t-complete{color:var(--ok)} .cal-li-d.t-held,.cal-li-d.t-na{color:var(--faint)}
+  .cal-li-dl .cal-li-t{font-size:.82rem;color:var(--muted)}
+  .cal-dltog{border:1px solid var(--rule-strong);border-radius:3px}
+  .cal-legend-dl{font-weight:600;margin-left:.4rem}
+  .cal-months.is-q .cal-ev,.cal-months.is-q .cal-dl{display:none!important}
   .cal-months.is-q .cal-dots{display:flex}
   .cal-months.is-q .cal-d{min-height:2.5rem}
   .cal-months:not(.is-q) .cal-list{display:none}
@@ -495,7 +514,7 @@
     .sc-add{flex-direction:column;align-items:stretch}
     .sc-add .btn{align-self:flex-start}
     .ar-chips{margin-left:0}
-    .cal-ev{display:none!important} .cal-dots{display:flex}
+    .cal-ev,.cal-dl{display:none!important} .cal-dots{display:flex}
     .cal-months:not(.is-q) .cal-list{display:flex}
     .cal-d,.cal-months.is-q .cal-d{min-height:3rem}
     .hist-item{grid-template-columns:1fr}
@@ -706,6 +725,7 @@ let layout     = pref("layout","cards")==="calendar" ? "calendar" : "cards";
 let calSpan    = pref("calSpan","month")==="quarter" ? "quarter" : "month";
 let calAnchor  = null;      /* null = the month we are in */
 let rosterLayout = pref("rosterLayout","table")==="cards" ? "cards" : "table";
+let calDeadlines = pref("calDeadlines","1")!=="0";   /* deadlines on the calendar (1.8) */
 const app = document.getElementById("app");
 
 /* ================= sign in ================= */
@@ -1623,6 +1643,85 @@ function packageGap(p){
     n + submissions(ps).filter(x => x.delivId && !x.at && !x.ticked).length, 0);
 }
 
+/* ================= urgency (1.8, 2.1) =================
+   One function decides how urgent any open deliverable or task is, and
+   every screen that colours something by urgency asks it — cards, calendar,
+   dashboard, roll-up. The tiers, as decided for the build:
+
+     Overdue    the due date has passed
+     Urgent     due within 7 days, or the program itself is within 14 days
+     Coming up  due within 30 days
+     Later      more than 30 days out
+     Complete / Not needed
+
+   Red is for Overdue and Urgent only. A program that has already been held
+   is never red: anything still open on it is grey ("held"). */
+const TIERS = {
+  overdue:  { label:"Overdue",    rank:0, red:true  },
+  urgent:   { label:"Urgent",     rank:1, red:true  },
+  soon:     { label:"Coming up",  rank:2, red:false },
+  later:    { label:"Later",      rank:3, red:false },
+  held:     { label:"Already run",rank:4, red:false },
+  complete: { label:"Complete",   rank:5, red:false },
+  na:       { label:"Not needed", rank:6, red:false }
+};
+const tierLabel = t => (TIERS[t] || {}).label || "";
+function tierOf(o, today){
+  today = today || todayUTC();
+  if (o.notNeeded) return "na";
+  if (o.done) return "complete";
+  if (o.event && o.event < today) return "held";
+  if (o.due < today) return "overdue";
+  const dd = diffDays(today, o.due), de = o.event ? diffDays(today, o.event) : Infinity;
+  if (dd <= 7 || de <= 14) return "urgent";
+  if (dd <= 30) return "soon";
+  return "later";
+}
+const worstTier = list => list.reduce((w, t) => (TIERS[t].rank < TIERS[w].rank ? t : w), "na");
+
+/* What each deliverable is, when it is due relative to the program, and
+   whether one speaker's upload completes it for the whole program
+   ("program") or every speaker owes their own ("speaker"). The scope can
+   be changed per type (2.3); these are the defaults decided for the build. */
+const DELIV_TYPES_DEFAULT = [
+  { item:"agreement",  label:"Speaker agreement", short:"Agreement", offset:-35, scope:"speaker" },
+  { item:"bio",        label:"Biography",         short:"Bio",       offset:-21, scope:"speaker" },
+  { item:"headshot",   label:"Headshot",          short:"Headshot",  offset:-21, scope:"speaker" },
+  { item:"outline",    label:"Webinar outline",   short:"Outline",   offset:-14, scope:"program" },
+  { item:"powerpoint", label:"Slide deck",        short:"Slides",    offset:-14, scope:"program" }
+];
+let delivTypes = DELIV_TYPES_DEFAULT.map(t => ({ ...t }));
+
+/* Every deliverable on a program, rolled up per type: due date, how many of
+   how many are in, who is still missing, and its tier. */
+function programDeliverables(p){
+  const ev = parseISO(p.event_date);
+  const subsBy = p.program_speakers.map(ps => ({ ps, subs: submissions(ps) }));
+  return delivTypes.map(t => {
+    const due = addDays(ev, t.offset);
+    const rows = subsBy.map(({ps, subs}) => {
+      const x = subs.find(y => y.item === t.item) || {};
+      return { ps, name: ps.speakers?.full_name || "", done: !!x.received, na: !!x.notNeeded, delivId: x.delivId };
+    }).filter(r => r.delivId || !r.done);
+    const live = rows.filter(r => !r.na);
+    let done, total, missing;
+    if (t.scope === "program") {
+      total = live.length ? 1 : 0;
+      done = live.some(r => r.done) ? 1 : 0;
+      missing = done ? [] : live.map(r => r.name);
+    } else {
+      total = live.length;
+      done = live.filter(r => r.done).length;
+      missing = live.filter(r => !r.done).map(r => r.name);
+    }
+    const notNeeded = rows.length > 0 && !live.length;
+    const complete = total > 0 && done === total;
+    return { type:t, item:t.item, label:t.label, short:t.short, due, total, done, missing, rows,
+             noSpeakers: !p.program_speakers.length, notNeeded,
+             tier: tierOf({ done: complete, notNeeded, due, event: ev }) };
+  });
+}
+
 function alertsFor(p){
   if (isPast(p)) return [];
   const out=[];
@@ -1755,17 +1854,31 @@ const evClass = p => isPast(p) ? "is-done" : (alertsFor(p).length ? "is-urgent" 
 /* One month: the grid, and under it the same programs as a list. CSS shows
    whichever of the two fits — titles in the cells on a wide single month,
    dots plus the list when three months share the width or it is a phone. */
-function monthBlock(m, byDate, withHead){
+/* Deadlines by date, for the calendar: one entry per program per type. */
+function deadlinesByDate(list){
+  const out = {};
+  list.forEach(p => programDeliverables(p).forEach(d => {
+    (out[isoOf(d.due)] = out[isoOf(d.due)] || []).push({ p, d });
+  }));
+  return out;
+}
+const dlText = x => x.d.label + " due \u2014 " + x.p.title +
+  (x.d.noSpeakers ? " (no speakers yet)" : x.d.total ? " (" + x.d.done + " of " + x.d.total + ")" : "") +
+  " \u00b7 " + tierLabel(x.d.tier);
+
+function monthBlock(m, byDate, withHead, dlBy){
   const mo=m.getUTCMonth(), lead=m.getUTCDay();
   const daysIn = new Date(Date.UTC(m.getUTCFullYear(), mo+1, 0)).getUTCDate();
   const from = addDays(m,-lead), today = todayUTC().getTime();
   const narrow = calSpan==="quarter";
   let grid = DOW.map(d => '<div class="cal-dow">'+(narrow?d.slice(0,1):d)+"</div>").join("");
-  const mine = [];
+  const mine = [], mineDl = [];
   for (let i=0, cells=Math.ceil((lead+daysIn)/7)*7; i<cells; i++){
     const d=addDays(from,i), out=d.getUTCMonth()!==mo;
     const evs = out ? [] : (byDate[isoOf(d)]||[]);
+    const dls = out || !dlBy ? [] : (dlBy[isoOf(d)]||[]);
     evs.forEach(p => mine.push(p));
+    dls.forEach(x => mineDl.push(x));
     grid += '<div class="cal-d'+(out?" is-out":"")+
       (d.getTime()===today?" is-today":"")+'"><span class="cal-dn">'+
       d.getUTCDate()+"</span>"+
@@ -1774,13 +1887,26 @@ function monthBlock(m, byDate, withHead){
             '<span class="cal-dot '+evClass(p)+'"></span>').join("")+"</span>"+
           evs.map(p => '<button class="cal-ev '+evClass(p)+'" data-open="'+p.id+
             '" title="'+esc(p.title)+'">'+esc(p.title)+"</button>").join("")
+        : "")+
+      (dls.length
+        ? '<span class="cal-dots" aria-hidden="true">'+dls.map(x =>
+            '<span class="cal-dot cal-dsq t-'+x.d.tier+'"></span>').join("")+"</span>"+
+          dls.map(x => '<button class="cal-dl t-'+x.d.tier+'" data-open="'+x.p.id+
+            '" title="'+esc(dlText(x))+'">'+esc(x.d.short)+" \u00b7 "+esc(x.p.title)+"</button>").join("")
         : "")+"</div>";
   }
-  const list = mine.length
-    ? '<div class="cal-list">'+mine.map(p => '<button class="cal-li" data-open="'+p.id+
+  /* Programs and deadlines in one date-ordered list; a deadline row says
+     what is due and its tier in words, not only by colour. */
+  const items = mine.map(p => ({ at: p.event_date, html: '<button class="cal-li" data-open="'+p.id+
         '"><span class="cal-li-d '+evClass(p)+'">'+
         esc(FMT_SHORT.format(parseISO(p.event_date)))+"</span>"+
-        '<span class="cal-li-t">'+esc(p.title)+"</span></button>").join("")+"</div>"
+        '<span class="cal-li-t">'+esc(p.title)+"</span></button>" }))
+    .concat(mineDl.map(x => ({ at: isoOf(x.d.due), html: '<button class="cal-li cal-li-dl" data-open="'+x.p.id+
+        '"><span class="cal-li-d t-'+x.d.tier+'">'+esc(FMT_SHORT.format(x.d.due))+"</span>"+
+        '<span class="cal-li-t">'+esc(dlText(x))+"</span></button>" })))
+    .sort((a,b) => a.at < b.at ? -1 : a.at > b.at ? 1 : 0);
+  const list = items.length
+    ? '<div class="cal-list">'+items.map(x => x.html).join("")+"</div>"
     : '<p class="cal-empty">Nothing scheduled.</p>';
   return '<section class="cal-m">'+
     (withHead ? '<p class="cal-m-head"><span>'+esc(FMT_MON.format(m))+
@@ -1796,6 +1922,7 @@ function renderCalendar(){
 
   const live = programs.filter(p => !p.archived);
   const shown = view.cat ? live.filter(p => (progCats[p.id]||[]).includes(view.cat)) : live;
+  const dlBy = calDeadlines ? deadlinesByDate(shown) : null;
   const byDate = {};
   shown.forEach(p => (byDate[p.event_date] = byDate[p.event_date] || []).push(p));
   Object.keys(byDate).forEach(k => byDate[k].sort((a,b) => a.title<b.title?-1:1));
@@ -1815,13 +1942,18 @@ function renderCalendar(){
     '<h2 class="cal-title">'+esc(title)+"</h2>"+
     '<span class="cal-sub">'+inPeriod.length+
       (inPeriod.length===1?" program":" programs")+"</span>"+
-    '<span class="spacer"></span><div class="seg" role="group" aria-label="Calendar span">'+
+    '<span class="spacer"></span>'+
+    '<button class="seg-b cal-dltog'+(calDeadlines?" is-on":"")+'" data-caldl="1" aria-pressed="'+calDeadlines+'">Deadlines</button>'+
+    '<div class="seg" role="group" aria-label="Calendar span">'+
     span("month","Month")+span("quarter","Quarter")+"</div></div>"+
     '<div class="cal-months'+(quarter?" is-q":"")+'">'+
-    months.map(m => monthBlock(m, byDate, quarter)).join("")+"</div>"+
+    months.map(m => monthBlock(m, byDate, quarter, dlBy)).join("")+"</div>"+
     '<div class="cal-legend"><span><i class="cal-key k-urgent"></i>Needs attention</span>'+
     '<span><i class="cal-key"></i>On track</span>'+
     '<span><i class="cal-key k-done"></i>Already run</span>'+
+    (calDeadlines ? '<span class="cal-legend-dl">Deadlines:</span>'+
+      ["overdue","urgent","soon","later","complete"].map(t =>
+        '<span><i class="cal-key cal-dsq t-'+t+'"></i>'+esc(tierLabel(t))+"</span>").join("") : "")+
     (view.cat ? '<span>filtered to '+esc(catName(view.cat))+"</span>" : "")+"</div>";
 }
 
@@ -3554,6 +3686,8 @@ function wire(){
   on("[data-calspan]","click",el=>{
     calSpan = el.getAttribute("data-calspan")==="quarter" ? "quarter" : "month";
     setPref("calSpan",calSpan); render(); });
+  on("[data-caldl]","click",()=>{
+    calDeadlines = !calDeadlines; setPref("calDeadlines", calDeadlines ? "1" : "0"); render(); });
   on("[data-calnav]","click",el=>{
     const n = Number(el.getAttribute("data-calnav")) || 0;
     calAnchor = n===0 ? null : shiftMonths(calPeriod(), n*(calSpan==="quarter"?3:1));

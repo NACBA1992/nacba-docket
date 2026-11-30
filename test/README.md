@@ -288,3 +288,12 @@ combinations, and re-checks the old pair (`inherit_assignee` /
 `inheritedAssignee`) on tasks created from defaults. The plan's defaults are
 matched to the Team list by first name at the click, so the test asserts
 the insert carries the fixture team's invented addresses.
+
+    node test/deadlines.js
+
+1.8, deadlines on the calendar. Clock pinned to 30 Nov 2026 with a program
+placed so a deadline lands in every tier. Assertions cut out one day cell
+inside one month `<section>` before looking, because a program's title is
+printed many times on the page. `calendar.js` now pins deadlines off: its
+assertions are about where *programs* fall ("December is not in
+November"), and a December program's bio deadline legitimately is.

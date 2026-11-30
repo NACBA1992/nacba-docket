@@ -65,6 +65,10 @@ function draw(o){
   layout     = o.layout || 'cards';
   calSpan    = o.calSpan || 'month';
   calAnchor  = o.calAnchor || null;
+  // Deadlines (1.8) put a December program's bio deadline in November, by
+  // design. These assertions are about where PROGRAMS fall, so they run with
+  // deadlines off; test/deadlines.js covers the deadlines.
+  calDeadlines = !!o.deadlines;
   view={name:'season',tab:'upcoming',id:null,cat:o.cat||null,edit:false,
         editSpeaker:null,creating:false,q:'',stype:null};
   try { render(); return global.__a.innerHTML; }

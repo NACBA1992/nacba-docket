@@ -90,6 +90,13 @@ quarter at a time — three months abreast — and `‹ Today ›` steps by one 
 Colour follows the cards: red needs attention, blue is on track, grey has already run.
 Archived catalogue entries are left off it.
 
+**Deadlines** sit on the calendar too, one per deliverable type per program on
+its due date — "Bio · Means Test Update" — coloured by urgency tier: red for
+Overdue and Urgent only, amber for Coming up, blue for Later, green once
+complete, grey for anything on a program that has already been held. Each one
+opens its program, and its title says the tier in words. The **Deadlines**
+button beside Month / Quarter hides them, and that choice is remembered too.
+
 On a wide single month the day cells carry the programme titles. Where that will not
 fit — three months abreast, or a phone — the cells fall back to dots and the titles
 move to a list under the grid. Both are always in the markup; CSS picks one, so only
