@@ -3592,7 +3592,8 @@ function renderDetail(){
     return '<div class="sp-row"><div><div class="sp-name">'+esc(s.full_name)+
       (s.name_audio_at ? ' <button class="mini" data-hear="'+s.id+
         '" title="Hear them say their name">▸ hear</button>' : "")+
-      ' <button class="mini" data-speaker="'+esc(s.id)+'">Profile</button></div>'+
+      ' <button class="mini" data-speaker="'+esc(s.id)+'">Profile</button>'+
+      ' <button class="mini" data-feature="'+esc(ps.id)+'" title="A 1080×1080 image for social posts, and a caption">Featured card</button></div>'+
       (fromProfile.length ? '<div class="sp-meta pf-from">'+esc(fromProfile.join(" and "))+" from their profile"+
         (ps.bio_mode==="program" ? " \u00b7 own bio for this program" : "")+"</div>"
         : (ps.bio_mode==="program" ? '<div class="sp-meta pf-from">own bio for this program</div>' : ""))+
@@ -4038,6 +4039,96 @@ function markNotNeeded(ids, what){
 }
 const markNeeded = id => mutate(() => sb.from("deliverables")
   .update({ not_needed:false, not_needed_reason:"" }).eq("id", id), "Needed again");
+
+/* ---- featured speaker card (3.6) ----
+   One click: a 1080×1080 image for social posts — headshot, name, title,
+   firm, the program and when — saved as a PNG, and a caption copied to go
+   with it. Drawn in the browser from what is already on file. */
+function featuredInfo(p, ps){
+  const s = ps.speakers || {};
+  const r = roster.find(x => x.id === s.id) || {};
+  const name = s.full_name || r.full_name || "";
+  const title = s.preferred_title || r.preferred_title || "", firm = s.firm || r.firm || "";
+  const when = FMT_FULL.format(parseISO(p.event_date)) + " \u00b7 " + shortRange(p);
+  const who = [title, firm].filter(Boolean).join(", ");
+  const caption = "Featured speaker: " + name + (who ? ", " + who : "") + ".\n" +
+    "Join us for \u201c" + p.title + "\u201d on " + FMT_FULL.format(parseISO(p.event_date)) +
+    ", " + timeRange(p) + " Pacific." + (p.store_url ? "\n" + p.store_url : "") + "\n#NACBA";
+  return { name, title, firm, program: p.title, when, caption, kind: kindLabel(p.kind) };
+}
+const loadImg = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+/* Wrap `text` to `max` pixels in the canvas's current font; at most `lines`. */
+function canvasLines(ctx, text, max, lines){
+  const out = []; let cur = "";
+  String(text||"").split(/\s+/).filter(Boolean).forEach(w => {
+    const t = cur ? cur + " " + w : w;
+    if (ctx.measureText(t).width <= max || !cur) cur = t; else { out.push(cur); cur = w; }
+  });
+  if (cur) out.push(cur);
+  if (out.length > lines) { out.length = lines; out[lines-1] = out[lines-1].replace(/\s*\S*$/, "") + "\u2026"; }
+  return out;
+}
+async function drawFeaturedCard(info, shot, logo){
+  const S = 1080, c = document.createElement("canvas"); c.width = S; c.height = S;
+  const g = c.getContext("2d");
+  g.fillStyle = "#0B243A"; g.fillRect(0, 0, S, S);
+  g.fillStyle = "#4F98CA"; g.fillRect(0, S - 18, S, 18);
+  /* the headshot, cover-fitted into a circle */
+  const cx = S/2, cy = 330, r = 210;
+  g.save(); g.beginPath(); g.arc(cx, cy, r, 0, Math.PI*2); g.closePath(); g.clip();
+  if (shot) {
+    const k = Math.max(2*r / shot.width, 2*r / shot.height), w = shot.width*k, h = shot.height*k;
+    /* centred across; for a tall portrait, favour the top, where the face is */
+    g.drawImage(shot, cx - w/2, cy - r - (h - 2*r) * 0.2, w, h);
+  } else {
+    g.fillStyle = "#1D6091"; g.fillRect(cx-r, cy-r, 2*r, 2*r);
+    g.fillStyle = "#FFFFFF"; g.font = "600 150px Helvetica, Arial, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(info.name.split(/\s+/).filter(w => /^[A-Za-z]/.test(w)).slice(0,2).map(w => w[0]).join("").toUpperCase(), cx, cy);
+  }
+  g.restore();
+  g.strokeStyle = "#BADEF6"; g.lineWidth = 8; g.beginPath(); g.arc(cx, cy, r + 6, 0, Math.PI*2); g.stroke();
+  g.textAlign = "center"; g.textBaseline = "alphabetic";
+  g.fillStyle = "#BADEF6"; g.font = "600 30px Helvetica, Arial, sans-serif";
+  g.fillText("FEATURED SPEAKER", cx, 92);
+  let y = 610;
+  g.fillStyle = "#FFFFFF"; g.font = "700 60px Helvetica, Arial, sans-serif";
+  canvasLines(g, info.name, 960, 2).forEach(l => { g.fillText(l, cx, y); y += 70; });
+  g.fillStyle = "#BADEF6"; g.font = "400 36px Helvetica, Arial, sans-serif";
+  canvasLines(g, [info.title, info.firm].filter(Boolean).join(" \u00b7 "), 960, 2).forEach(l => { g.fillText(l, cx, y); y += 46; });
+  y += 24;
+  g.fillStyle = "#FFFFFF"; g.font = "600 42px Helvetica, Arial, sans-serif";
+  canvasLines(g, "\u201c" + info.program + "\u201d", 940, 3).forEach(l => { g.fillText(l, cx, y); y += 54; });
+  g.fillStyle = "#BADEF6"; g.font = "400 32px Helvetica, Arial, sans-serif";
+  g.fillText(info.when, cx, Math.min(y + 10, 980));
+  if (logo) { const w = 260, h = logo.height * w / logo.width;
+    g.fillStyle = "#FFFFFF"; g.fillRect(cx - w/2 - 14, S - 18 - h - 44, w + 28, h + 24);
+    g.drawImage(logo, cx - w/2, S - 18 - h - 32, w, h); }
+  return await new Promise(res => c.toBlob(res, "image/png"));
+}
+async function exportFeatured(psId){
+  const p = programs.find(x => x.program_speakers.some(ps => ps.id === psId)); if (!p) return;
+  const ps = p.program_speakers.find(x => x.id === psId), info = featuredInfo(p, ps);
+  toast("Making the card\u2026");
+  let shot = null, note = "";
+  if ((bios[ps.speakers?.id] || {}).headshot_at) {
+    try {
+      const { data } = await sb.rpc("speaker_headshot", { sid: ps.speakers.id });
+      if (data?.ok) {
+        const bin = atob(data.b64), buf = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+        const id = identifyImage(buf);
+        if (id.ok) shot = await loadImg(URL.createObjectURL(new Blob([buf], { type: id.mime })));
+        else note = " \u2014 the headshot could not be used, so initials stand in";
+      }
+    } catch (e) { note = " \u2014 the headshot could not be loaded, so initials stand in"; }
+  } else note = " \u2014 no headshot on file, so initials stand in";
+  let logo = null; try { logo = await loadImg("assets/nacba-logo.png"); } catch (e) {}
+  const blob = await drawFeaturedCard(info, shot, logo);
+  if (!blob) { toast("This browser could not draw the card", true); return; }
+  saveBlob(blob, nameSlug(info.name) + "-featured-speaker.png");
+  try { await navigator.clipboard.writeText(info.caption); toast("Card saved and caption copied" + note); }
+  catch (e) { toast("Card saved" + note); }
+}
 
 /* ---- vendors (3.5) ----
    Deliberately narrow: a flag and a note on the person, and this list.
@@ -4610,6 +4701,7 @@ function wire(){
     view={ ...view, cat: el.getAttribute("data-catfilter") || null }; render(); });
 
   on("[data-sigpdf]","click",el=>downloadSignedPdf(el.getAttribute("data-sigpdf")));
+  on("[data-feature]","click",el=>exportFeatured(el.getAttribute("data-feature")));
   on("[data-dl]","click",el=>
     downloadUpload(el.getAttribute("data-dl"), el.getAttribute("data-fn")));
   on("[data-dlshot]","click",el=>

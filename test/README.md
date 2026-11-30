@@ -406,3 +406,13 @@ type (a sponsored-program presenter is offered, a regular speaker is not),
 that adding a vendor already on the roster flags them rather than creating
 a second profile, that removing a vendor never deletes the person, and that
 the flag is not offered against a database without the column.
+
+    node test/featured.js
+
+3.6, the featured speaker card. In Node: what the card and caption say, and
+that one click fetches the headshot, draws, saves a PNG and copies the
+caption — including with no headshot. Then the drawing itself runs in real
+Chromium through Playwright (skipped where it is not installed), because a
+stub canvas would accept anything: the result must be a 1080 × 1080 PNG on
+NACBA navy with the photo actually in the circle. Set `CARD_SHOT=/path.png`
+to keep the image it drew and look at it.

@@ -372,6 +372,15 @@ token-checked security-definer function, `speaker_sign_agreement()`. Anonymous
 visitors have no table access; staff can read signatures; nobody can edit or
 delete one from the app.
 
+## Featured speaker cards
+
+**Featured card**, beside each speaker on a program page, makes a 1080 × 1080
+image for social posts in one click: the headshot in a circle, name, title,
+firm, the program title, its date and time, and the NACBA logo, on NACBA navy.
+It downloads as a PNG and a caption is copied to the clipboard at the same
+time. With no usable headshot on file, initials stand in and the message says
+so. Everything is drawn in the browser from what is already on file.
+
 ## Uploads
 
 Speakers send materials from their packet page. Files are held in Postgres
