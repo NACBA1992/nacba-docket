@@ -469,6 +469,54 @@
   .rt-email{font-size:.85rem;color:var(--muted);word-break:break-all}
   .rt-yes{color:var(--ok);font-weight:700}
   .rt-no{color:var(--faint)}
+  /* ---- the dashboard (2.2) ---- */
+  .dash-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem 1rem;margin:0 0 .8rem}
+  .dash-head .spacer{flex:1}
+  .dash-h{font-size:1.08rem;font-weight:600;margin:0;letter-spacing:-.01em}
+  .td-row,.dp-item{display:grid;grid-template-columns:6.2rem 4.2rem 1fr auto;gap:.2rem .8rem;align-items:baseline;
+    padding:.5rem 0;border-top:1px solid var(--rule)}
+  .td-row:first-of-type{border-top:none}
+  .td-date{font-size:.84rem;font-weight:600;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .td-what{font-size:.92rem;min-width:0}
+  .td-prog{display:block;background:none;border:none;padding:0;font-size:.8rem;color:var(--accent);text-align:left}
+  .td-prog:hover{text-decoration:underline}
+  .td-row.t-held .td-what{color:var(--faint)}
+  .dp-row{border-top:1px solid var(--rule)}
+  .dp-row:first-of-type{border-top:none}
+  .dp-toggle{width:100%;display:grid;grid-template-columns:.8rem 4.2rem 1fr auto auto;gap:.2rem .8rem;
+    align-items:baseline;text-align:left;background:none;border:none;padding:.55rem 0}
+  .dp-toggle:hover .dp-title{color:var(--accent)}
+  .dp-row.is-open .ar-caret{transform:rotate(90deg)}
+  .dp-toggle .ar-caret{color:var(--faint)}
+  .dp-title{font-weight:600;font-size:.94rem}
+  .dp-count{font-size:.84rem;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .dp-detail{padding:.1rem 0 .8rem 1.6rem}
+  .dp-item{grid-template-columns:6.2rem 4.2rem 1fr;padding:.4rem 0}
+  .dp-owner{color:var(--ink)}
+  .an-row{display:grid;grid-template-columns:4.2rem minmax(8rem,1.2fr) minmax(5rem,1fr) auto;gap:.2rem .8rem;
+    align-items:center;padding:.4rem 0;border-top:1px solid var(--rule)}
+  .an-row:first-of-type{border-top:none}
+  .an-title{font-size:.9rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .an-bar{position:relative;height:14px;background:var(--surface-2);border-radius:2px}
+  .an-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:2px}
+  .an-reg{background:var(--brand);opacity:.35} .an-att{background:var(--accent)}
+  .an-n{font-size:.82rem;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .an-key{display:flex;gap:1rem;margin:0 0 .4rem}
+  .an-key i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:.3rem;vertical-align:-1px}
+  .nx-row{width:100%;display:grid;grid-template-columns:8.5rem 1fr auto;gap:.2rem .8rem;align-items:baseline;
+    text-align:left;background:none;border:none;border-top:1px solid var(--rule);padding:.45rem 0;font-size:.9rem}
+  .nx-row:first-of-type{border-top:none}
+  .nx-row:hover b,.nx-row:hover{color:var(--accent)}
+  .nx-kind{display:inline-block;min-width:4.2rem;font-size:.72rem;font-weight:600;color:var(--faint);
+    text-transform:uppercase;letter-spacing:.05em}
+  @media (max-width:34rem){
+    .td-row{grid-template-columns:auto 1fr;}
+    .td-row .td-what{grid-column:1/-1} .td-row .mini{justify-self:start}
+    .dp-toggle{grid-template-columns:.8rem 1fr auto} .dp-toggle .td-date{display:none}
+    .dp-count{grid-column:2} .dp-item{grid-template-columns:auto 1fr} .dp-item .td-what{grid-column:1/-1}
+    .an-row{grid-template-columns:1fr auto} .an-row .an-bar,.an-row .td-date{display:none}
+    .nx-row{grid-template-columns:1fr auto} .nx-row .td-date{grid-column:1/-1}
+  }
   /* ---- tiers as a chip, anywhere (2.1); red only for overdue and urgent ---- */
   .tier{display:inline-block;font-size:.72rem;font-weight:600;padding:.14rem .5rem;border-radius:100px;
     white-space:nowrap;background:var(--surface-2);color:var(--muted);border:1px solid var(--rule)}
@@ -721,7 +769,7 @@ const val = id => (document.getElementById(id)?.value ?? "").trim();
 
 let session=null, programs=[], roster=[], history=[], links={}, uploads={},
     categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, roleDefaults=[], busy=false;
-let view = { name:"season", tab:"upcoming", id:null, edit:false, editSpeaker:null,
+let view = { name:"season", tab:"dashboard", id:null, edit:false, editSpeaker:null,
   creating:false, cat:null, speakerId:null, q:"", stype:null, editRoster:false,
   istatus:null, editIdea:null, editStats:false };
 
@@ -2076,8 +2124,9 @@ function chrome(inner){
     '<h1>Speaker Docket</h1></div><div class="masthead-right">' +
     '<span class="today">' + esc(FMT_FULL.format(todayUTC())) + "<br>" +
     esc(session?.user?.email||"") + '</span><div class="btn-row">' +
+    nav("dash-btn","Dashboard", view.name==="season" && view.tab==="dashboard") +
     nav("programs-btn","Programs", view.name==="detail" ||
-        (view.name==="season" && !["roster","merge","team","history","ideas","analytics","defaults","assign","suggestions"].includes(view.tab))) +
+        (view.name==="season" && !["dashboard","roster","merge","team","history","ideas","analytics","defaults","assign","suggestions"].includes(view.tab))) +
     nav("ideas-btn","Ideas",     view.tab==="ideas") +
     nav("sugg-btn","Suggestions", view.tab==="suggestions") +
     nav("stats-btn","Analytics", view.tab==="analytics") +
@@ -2899,8 +2948,136 @@ function arrivalsPanel(){
     rows+"</section>";
 }
 
+/* ================= the dashboard (2.2) =================
+   The landing screen. Top to bottom: what is on my plate, sorted by tier;
+   every upcoming program's deliverables as one line each; how recent
+   programs did; and the next 30 days. Programs is still a tab. */
+
+/* Everything open that belongs to `who`: tasks assigned to them, and — for
+   programs where they are the coordinator — every deliverable still owed,
+   since chasing speakers is the coordinator's job. Sorted by tier, then date. */
+function todayList(who){
+  who = (who||"").toLowerCase();
+  const out = [], today = todayUTC();
+  programs.filter(p => !p.archived).forEach(p => {
+    const held = isPast(p);
+    p.tasks.forEach(t => {
+      if (t.done || (t.assignee_email||"").toLowerCase() !== who) return;
+      const due = taskDue(p,t);
+      if (held && diffDays(due, today) > 30) return;       // long-gone loose ends stay on the program page
+      out.push({ kind:"task", p, t, due, tier: taskTier(p,t), what: t.task });
+    });
+    if (held || personFor(p.id, "coordinator").toLowerCase() !== who) return;
+    programDeliverables(p).forEach(d => {
+      if (d.tier === "complete" || d.tier === "na" || !d.missingCount) return;
+      out.push({ kind:"deliv", p, d, due: d.due, tier: d.tier,
+        what: d.label + " \u2014 chase " + (d.type.scope === "program" && d.missing.length > 1
+              ? "any of " + d.missing.join(", ") : d.missing.join(", ")) });
+    });
+  });
+  return out.sort((a,b) => TIERS[a.tier].rank - TIERS[b.tier].rank || a.due - b.due);
+}
+
+function renderDashboard(){
+  const who = (view.dashWho || myEmail || "").toLowerCase();
+  const mine = todayList(who);
+  const now = mine.filter(x => x.tier !== "later"), later = mine.length - now.length;
+  const showAll = !!view.dashAll;
+  const list = showAll ? mine : now;
+  const whoPick = '<select class="conf" data-dashwho="1" aria-label="Whose list">'+
+    (team.some(t => (t.email||"").toLowerCase() === who) ? "" :
+      '<option value="'+esc(who)+'" selected>'+esc(personLabel(who) || "me")+"</option>")+
+    team.map(t => '<option value="'+esc(t.email)+'"'+((t.email||"").toLowerCase()===who?" selected":"")+">"+
+      esc(t.full_name || t.email)+((t.email||"").toLowerCase()===myEmail?" (me)":"")+"</option>").join("")+"</select>";
+  const itemRow = x => '<div class="td-row t-'+x.tier+'"><span class="tier t-'+x.tier+'">'+esc(tierLabel(x.tier))+"</span>"+
+    '<span class="td-date">'+esc(FMT_SHORT.format(x.due))+"</span>"+
+    '<span class="td-what">'+esc(x.what)+'<button class="td-prog" data-open="'+x.p.id+'">'+esc(x.p.title)+"</button></span>"+
+    '<button class="mini" '+(x.kind==="task" ? 'data-icstask="'+esc(x.t.id)+'"' : 'data-ics="'+x.p.id+"|"+x.d.item+'"')+
+    ' title="Save an .ics file for Outlook">Add to calendar</button></div>';
+  const todayPanel = '<section class="panel" id="dash-today"><div class="dash-head"><h2 class="dash-h">'+
+    (who === myEmail ? "My list" : esc(personLabel(who))+"’s list")+"</h2>"+
+    '<span class="sp-meta">'+now.length+" to do now"+(later ? " · "+later+" later" : "")+"</span>"+
+    '<span class="spacer"></span><label class="sp-meta" style="display:flex;gap:.4rem;align-items:center">Showing '+whoPick+"</label></div>"+
+    (list.length ? list.map(itemRow).join("")
+      : '<p class="sub" style="margin:0">'+(mine.length ? "Nothing in the next 30 days." :
+          "Nothing assigned"+(who===myEmail?" to you":"")+" right now.")+"</p>")+
+    (later ? '<button class="mini" data-dashall="1">'+(showAll ? "Hide what is later" : "Show "+later+" later")+"</button>" : "")+
+    "</section>";
+
+  /* one line per upcoming program, expanding to what is missing */
+  const upcoming = programs.filter(p => !p.archived && !isPast(p))
+    .sort((a,b) => a.event_date < b.event_date ? -1 : 1);
+  const progRows = upcoming.map(p => {
+    const dls = programDeliverables(p);
+    const total = dls.reduce((n,d) => n + d.total, 0), done = dls.reduce((n,d) => n + d.done, 0);
+    const open = dls.map(d => d.tier).filter(t => t !== "complete" && t !== "na");
+    const tier = p.program_speakers.length ? (open.length ? worstTier(open) : "complete")
+               : tierOf({ due: addDays(parseISO(p.event_date), -35), event: parseISO(p.event_date) });
+    const isOpen = view.dashOpen === p.id;
+    const coord = personFor(p.id, "coordinator");
+    const detail = isOpen ? '<div class="dp-detail" id="dp-'+p.id+'">'+
+      (p.program_speakers.length ? "" : '<p class="empty-note" style="margin:0 0 .4rem">No speakers named yet.</p>')+
+      dls.map(d => '<div class="dp-item t-'+d.tier+'"><span class="tier t-'+d.tier+'">'+esc(tierLabel(d.tier))+"</span>"+
+        '<span class="td-date">'+esc(FMT_SHORT.format(d.due))+"</span>"+
+        '<span class="td-what"><b>'+esc(d.label)+"</b> "+(d.total ? d.done+" of "+d.total : "")+
+        (d.missing.length ? ' · <span class="dp-owner">owed by '+esc(d.missing.join(", "))+"</span>" : "")+
+        (coord && d.missing.length ? ' · <span class="sp-meta">chased by '+esc(personLabel(coord))+"</span>" : "")+
+        (typeof latestNote === "function" ? latestNote(p.id, d.item) : "")+
+        "</span></div>").join("")+
+      (typeof latestNote === "function" ? latestNote(p.id, null, true) : "")+
+      '<button class="mini" data-open="'+p.id+'">Open the program →</button></div>' : "";
+    return '<div class="dp-row'+(isOpen?" is-open":"")+'"><button class="dp-toggle" data-dashopen="'+p.id+
+      '" aria-expanded="'+isOpen+'" aria-controls="dp-'+p.id+'"><span class="ar-caret" aria-hidden="true">▶</span>'+
+      '<span class="td-date">'+esc(FMT_SHORT.format(parseISO(p.event_date)))+"</span>"+
+      '<span class="dp-title">'+esc(p.title)+"</span>"+
+      '<span class="dp-count">'+(total ? done+" of "+total+" complete" : "no speakers yet")+"</span>"+
+      '<span class="tier t-'+tier+'">'+esc(tierLabel(tier))+"</span></button>"+detail+"</div>";
+  }).join("");
+  const progPanel = '<section class="panel" id="dash-progs"><div class="dash-head"><h2 class="dash-h">Deliverables by program</h2>'+
+    '<span class="sp-meta">'+upcoming.length+" upcoming</span></div>"+
+    (progRows || '<p class="sub" style="margin:0">No upcoming programs.</p>')+"</section>";
+
+  /* how recent programs did, beside each other */
+  const recent = programs.filter(p => metrics[p.id] && isPast(p))
+    .sort((a,b) => a.event_date < b.event_date ? 1 : -1).slice(0,5);
+  const maxReg = Math.max(1, ...recent.map(p => num(metrics[p.id].registrations_total) || 0));
+  const statRows = recent.map(p => { const m = metrics[p.id], dv = derive(m);
+    const reg = num(m.registrations_total), att = num(m.live_attendees);
+    return '<div class="an-row"><span class="td-date">'+esc(FMT_SHORT.format(parseISO(p.event_date)))+"</span>"+
+      '<span class="an-title">'+esc(p.title)+"</span>"+
+      '<span class="an-bar" aria-hidden="true"><i class="an-reg" style="width:'+Math.round(100*(reg||0)/maxReg)+'%"></i>'+
+        '<i class="an-att" style="width:'+Math.round(100*(att||0)/maxReg)+'%"></i></span>'+
+      '<span class="an-n">'+esc(show(reg))+" registered · "+esc(show(att))+" live"+
+        (dv.attendance !== null && dv.attendance !== undefined ? " · "+esc(pct(dv.attendance)) : "")+"</span></div>"; }).join("");
+  const anPanel = '<section class="panel" id="dash-stats"><div class="dash-head"><h2 class="dash-h">Recent programs</h2>'+
+    '<span class="spacer"></span><button class="mini" data-goanalytics="1">Full statistics →</button></div>'+
+    (recent.length ? '<div class="an-key sp-meta"><span><i class="an-reg"></i>Registered</span><span><i class="an-att"></i>Attended live</span></div>'+statRows
+      : '<p class="sub" style="margin:0">No statistics recorded yet.</p>')+"</section>";
+
+  /* the next 30 days: programs and deadlines, by date */
+  const today = todayUTC(), end = addDays(today, 30);
+  const soon = [];
+  programs.filter(p => !p.archived).forEach(p => {
+    const ev = parseISO(p.event_date);
+    if (ev >= today && ev <= end) soon.push({ at: ev, html: '<span class="nx-kind">Program</span><b>'+esc(p.title)+"</b>", p, tier:"" });
+    if (!isPast(p)) programDeliverables(p).forEach(d => { if (d.due >= today && d.due <= end && d.tier !== "complete" && d.tier !== "na")
+      soon.push({ at: d.due, html: '<span class="nx-kind">Due</span>'+esc(d.label)+" — "+esc(p.title)+
+        (d.total ? " ("+d.done+" of "+d.total+")" : ""), p, tier:d.tier }); });
+  });
+  soon.sort((a,b) => a.at - b.at);
+  const nxPanel = '<section class="panel" id="dash-next"><div class="dash-head"><h2 class="dash-h">The next 30 days</h2>'+
+    '<span class="sp-meta">'+esc(FMT_SHORT.format(today))+" – "+esc(FMT_SHORT.format(end))+"</span></div>"+
+    (soon.length ? soon.map(x => '<button class="nx-row" data-open="'+x.p.id+'"><span class="td-date">'+
+        esc(FMT_CARD.format(x.at))+"</span><span>"+x.html+"</span>"+
+        (x.tier ? '<span class="tier t-'+x.tier+'">'+esc(tierLabel(x.tier))+"</span>" : "<span></span>")+"</button>").join("")
+      : '<p class="sub" style="margin:0">Nothing in the next 30 days.</p>')+"</section>";
+
+  return chrome(todayPanel + progPanel + anPanel + nxPanel);
+}
+
 function renderSeason(){
   if (view.creating) return chrome(newProgramForm());
+  if (view.tab==="dashboard") return renderDashboard();
   if (view.tab==="assign") return renderAssign();
   if (view.tab==="defaults") return renderDefaults();
   if (view.tab==="team") return renderTeam();
@@ -3674,6 +3851,20 @@ function wire(){
   document.getElementById("signout")?.addEventListener("click", async ()=>{
     await sb.auth.signOut(); session=null; renderGate();
   });
+  document.getElementById("dash-btn")?.addEventListener("click", ()=>{
+    view={ name:"season", tab:"dashboard", id:null, speakerId:null, q:"", cat:null, stype:null,
+           edit:false, editSpeaker:null, editRoster:false, creating:false,
+           dashWho:view.dashWho, dashOpen:null, dashAll:false };
+    render(); window.scrollTo(0,0);
+  });
+  on("[data-dashwho]","change",el=>{ view={ ...view, dashWho: el.value || null }; render(); });
+  on("[data-dashall]","click",()=>{ view={ ...view, dashAll: !view.dashAll }; render(); });
+  on("[data-dashopen]","click",el=>{ const id=el.getAttribute("data-dashopen");
+    view={ ...view, dashOpen: view.dashOpen===id ? null : id }; render(); });
+  on("[data-goanalytics]","click",()=>{
+    view={ name:"season", tab:"analytics", id:null, speakerId:null, q:"", cat:null, stype:null,
+           edit:false, editSpeaker:null, editRoster:false, creating:false, editStats:false };
+    render(); window.scrollTo(0,0); });
   document.getElementById("programs-btn")?.addEventListener("click", ()=>{
     view={ name:"season", tab:"upcoming", id:null, speakerId:null, q:"", cat:null, stype:null,
            edit:false, editSpeaker:null, editRoster:false, creating:false };

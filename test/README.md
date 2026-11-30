@@ -316,3 +316,13 @@ Needs attention, the roll-up, the cards, the docket rows, the calendar — is
 checked with fixtures that differ only in tier, so a screen keeping its own
 idea of "soon" fails here. A last check greps the source: `<= 7` appears
 once, inside `tierOf`.
+
+    node test/dashboard.js
+
+2.2, the dashboard. A program's title appears in three of the four panels,
+so every assertion cuts out its panel by id first. The fixture gives the
+signed-in person an overdue, an urgent, a later and a done task, a
+teammate's task, and a program where they are the coordinator, so "my list"
+has to sort by tier, hold back what is later, leave out the done and the
+teammate's, and add the speakers to chase. The person filter is driven
+through the real `<select>` change.

@@ -82,6 +82,22 @@ The three conflicting materials deadlines in the source documents are resolved h
 materials are **due at T−14**, **overdue at T−7** (the CLE filing cutoff), and the
 48-hour item from §6.2 is *QC review complete* — not receipt of materials.
 
+## The dashboard
+
+The app opens on the **Dashboard**; **Programs** is still a tab. Top to bottom:
+
+1. **My list** — everything open that is yours, sorted by tier: tasks assigned
+   to you, and, on programs where you are the coordinator, every deliverable a
+   speaker still owes, named by who owes it. "Showing" switches to a
+   teammate's list. Anything Later is held back behind a count. Each item opens
+   its program and has **Add to calendar**.
+2. **Deliverables by program** — one line per upcoming program with "N of M
+   complete" and its tier. Click it to see, inline, what is missing, who owes
+   it, who is chasing it, and the latest note.
+3. **Recent programs** — registrations and live attendance for the last five
+   programs with statistics, side by side, and a link to the full Analytics.
+4. **The next 30 days** — programs and open deadlines, by date.
+
 ## The season screen
 
 Programs show as cards or on a calendar; the **Cards / Calendar** toggle sits in the
