@@ -353,3 +353,94 @@ end $$;
 -- build are revoked from anon explicitly.
 revoke all on function public.merge_speakers(uuid, uuid, jsonb) from public, anon;
 grant execute on function public.merge_speakers(uuid, uuid, jsonb) to authenticated;
+
+
+-- ============================================================
+--  1.7  Default assignments, by role, with a date they take effect
+--  Data, not names in code: one row per role per start date. A program
+--  takes whoever holds the role ON ITS EVENT DATE, so a default that
+--  changes on 1 January is right for every program either side of it
+--  without anybody remembering to switch.
+--
+--  The defaults are copied into program_people when a program is
+--  created, and from then on the program owns them: change one there and
+--  it is that program's override. Changing a default later does not
+--  reach back into programs already created; the Defaults screen has a
+--  "fill the gaps" button for upcoming programs with nobody in a role,
+--  which a person presses.
+--
+--  The inheritance rule itself is unchanged: inherit_assignee (SQL) and
+--  inheritedAssignee (JS) still read program_people, so they still agree.
+--  role_default here and defaultFor in index.html are the new pair that
+--  must agree; test/migrations.js runs both over the same rows.
+-- ============================================================
+
+create table if not exists role_defaults (
+  id             uuid primary key default gen_random_uuid(),
+  role           text not null,
+  email          text not null default '',
+  effective_from date not null default date '2000-01-01',
+  created_at     timestamptz not null default now(),
+  created_by     text not null default '',
+  unique (role, effective_from)
+);
+
+comment on table role_defaults is
+  'Who a NEW program gets in a role by default. effective_from is compared with the '
+  'program''s event_date; the latest row on or before it wins. Moderator is per program '
+  'and normally has no row here.';
+
+alter table role_defaults enable row level security;
+drop policy if exists role_defaults_read  on role_defaults;
+drop policy if exists role_defaults_write on role_defaults;
+create policy role_defaults_read on role_defaults
+  for select to authenticated using (public.is_allowed());
+create policy role_defaults_write on role_defaults
+  for all to authenticated using (public.is_allowed()) with check (public.is_allowed());
+
+create or replace function public.stamp_role_default()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  new.role  := lower(btrim(new.role));
+  new.email := lower(btrim(coalesce(new.email, '')));
+  if coalesce(new.created_by, '') = '' then
+    new.created_by := coalesce(nullif(auth.jwt() ->> 'email', ''), '');
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists trg_stamp_role_default on role_defaults;
+create trigger trg_stamp_role_default before insert or update on role_defaults
+  for each row execute function public.stamp_role_default();
+
+-- Who holds `p_role` by default on `p_on`. Mirrored by defaultFor() in JS.
+create or replace function public.role_default(p_role text, p_on date)
+returns text language sql stable security definer set search_path = public as $$
+  select coalesce((
+    select rd.email from role_defaults rd
+     where rd.role = lower(btrim(coalesce(p_role, '')))
+       and rd.effective_from <= coalesce(p_on, current_date)
+     order by rd.effective_from desc
+     limit 1), '');
+$$;
+
+-- A new program gets the defaults for its date. Fires after the docket is
+-- generated (triggers run in name order, and trg_generate_docket sorts
+-- first), so inserting into program_people re-cascades onto the new tasks
+-- through the existing trg_recascade_from_people. Catalogue entries get
+-- nobody: they are history, not work.
+create or replace function public.apply_role_defaults()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(new.archived, false) then return new; end if;
+  insert into program_people (program_id, role, email, set_by)
+  select new.id, r.role, public.role_default(r.role, new.event_date), 'default'
+    from (select distinct role from role_defaults) r
+   where public.role_default(r.role, new.event_date) <> ''
+  on conflict (program_id, role) do nothing;
+  return new;
+end $$;
+
+drop trigger if exists trg_program_defaults on programs;
+create trigger trg_program_defaults after insert on programs
+  for each row execute function public.apply_role_defaults();

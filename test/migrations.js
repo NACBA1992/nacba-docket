@@ -192,6 +192,65 @@ try {
   ok('a PNG labelled JPEG is stored as the PNG it is',
      (save(fx('real.png'),'image/jpeg'), one(`select headshot_mime from speakers where id='00000000-0000-0000-0000-0000000000b1'`)==='image/png'));
 
+  /* ---------------- 1.7 default assignments ---------------- */
+  console.log('\n1.7 default assignments:');
+  q(`insert into role_defaults (role, email, effective_from) values
+       (' Coordinator ','COORD@example.org','2000-01-01'),
+       ('marketing','market@example.org','2000-01-01'),
+       ('emc_chair','chair1@example.org','2000-01-01'),
+       ('emc_chair','chair2@example.org','2027-01-01');`, 'staff');
+  ok('role and email are folded to lower case, as program_people does',
+     one(`select count(*) from role_defaults where role='coordinator' and email='coord@example.org'`)==='1');
+  ok('the person who set a default is stamped', one(`select created_by from role_defaults where role='marketing'`)==='coord@example.org');
+  ok('Jenny-style: chair1 on 31 December 2026', one(`select role_default('emc_chair','2026-12-31')`)==='chair1@example.org');
+  ok('Tara-style: chair2 from 1 January 2027', one(`select role_default('emc_chair','2027-01-01')`)==='chair2@example.org');
+  ok('a role with no default is nobody', one(`select role_default('moderator','2027-01-01')`)==='');
+  q(`insert into programs (id, slug, event_date, title) values
+       ('00000000-0000-0000-0000-00000000aa01','d1','2026-12-15','December Program'),
+       ('00000000-0000-0000-0000-00000000aa02','d2','2027-02-15','February Program');
+     insert into programs (id, slug, event_date, title, archived) values
+       ('00000000-0000-0000-0000-00000000aa03','d3','2027-02-16','Catalogue Only',true);`,'staff');
+  const PP=pid=>one(`select string_agg(role||'='||email||'('||set_by||')', ',' order by role) from program_people where program_id='${pid}'`);
+  ok('a new December program gets the December defaults',
+     PP('00000000-0000-0000-0000-00000000aa01')==='coordinator=coord@example.org(default),emc_chair=chair1@example.org(default),marketing=market@example.org(default)',
+     PP('00000000-0000-0000-0000-00000000aa01'));
+  ok('a new February program gets the new chair', /emc_chair=chair2@example.org/.test(PP('00000000-0000-0000-0000-00000000aa02')));
+  ok('a catalogue entry gets nobody', PP('00000000-0000-0000-0000-00000000aa03')==='');
+  ok('and the docket tasks follow: the coordinator\'s tasks are assigned',
+     one(`select count(*) from tasks where program_id='00000000-0000-0000-0000-00000000aa01' and owner_role='Coordinator' and assignee_email='coord@example.org'`)!=='0');
+  ok('the marketing tasks too', one(`select bool_and(assignee_email='market@example.org') from tasks
+      where program_id='00000000-0000-0000-0000-00000000aa01' and owner_role='Marketing'`)==='t');
+  one(`update program_people set email='market@example.org' where program_id='00000000-0000-0000-0000-00000000aa01' and role='coordinator'`,'staff');
+  ok('a program can override its default, and only it changes',
+     one(`select email from program_people where program_id='00000000-0000-0000-0000-00000000aa02' and role='coordinator'`)==='coord@example.org');
+  one(`update role_defaults set email='chair1@example.org' where role='marketing'`,'staff');
+  ok('changing a default later does not reach back into programs already made',
+     /marketing=market@example.org/.test(PP('00000000-0000-0000-0000-00000000aa02')));
+  ok('someone not on the allow-list cannot see the defaults', one(`select count(*) from role_defaults`,'stranger')==='0');
+
+  // The pair that must agree: role_default (SQL) and defaultFor (index.html),
+  // over the same rows and the dates either side of every boundary.
+  {
+    const H=require('./lib/harness'); H.loadApp();
+    roleDefaults=one(`select json_agg(json_build_object('id',id,'role',role,'email',email,'effective_from',effective_from)) from role_defaults`);
+    roleDefaults=JSON.parse(roleDefaults);
+    const dates=['1999-12-31','2000-01-01','2026-12-30','2026-12-31','2027-01-01','2027-01-02','2030-06-01'];
+    const roles=['coordinator','Coordinator ','marketing','emc_chair','EMC_CHAIR','moderator'];
+    const bad=[];
+    roles.forEach(r=>dates.forEach(d=>{
+      const sql=one(`select role_default('${r}','${d}')`), js=defaultFor(r,d);
+      if(sql!==js) bad.push(r+' '+d+': sql='+sql+' js='+js);
+    }));
+    ok('role_default (SQL) and defaultFor (JS) agree on all '+roles.length*dates.length+' cases', !bad.length, bad.join('; '));
+    // and the inheritance pair still agrees on a program made from defaults
+    progPeople={}; JSON.parse(one(`select json_agg(json_build_object('program_id',program_id,'role',role,'email',email)) from program_people`))
+      .forEach(r=>{ (progPeople[r.program_id]=progPeople[r.program_id]||{})[r.role]=r.email; });
+    const tasks=JSON.parse(one(`select json_agg(json_build_object('program_id',program_id,'owner_role',owner_role,'assignee_email',assignee_email))
+      from tasks where program_id='00000000-0000-0000-0000-00000000aa02' and not assignee_set`));
+    const drift=tasks.filter(t=>inheritedAssignee({id:t.program_id},t)!==t.assignee_email);
+    ok('inherit_assignee (SQL) and inheritedAssignee (JS) still agree on every task', !drift.length, JSON.stringify(drift[0]));
+  }
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

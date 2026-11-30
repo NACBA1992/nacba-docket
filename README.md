@@ -119,6 +119,26 @@ uploads and packet link; notes are kept from both; the merge is written to the
 change history. It is refused when both are booked on the same program, since
 one of those bookings would have to be deleted — remove it by hand first.
 
+## Default assignments
+
+**Assignments → Default assignments** holds who a new program gets in each
+role: Coordinator, Marketing and EMC Chair. Moderator stays per program. Each
+default has a start date, and a program takes whoever holds the role on its
+**event date** — so a chair who hands over on 1 January is right for every
+program either side of it. The defaults are copied onto a program when it is
+created (a trigger on `programs`), and from then on that program owns them:
+change it on the program and only that program changes. Changing a default
+does not reach back into programs already created; **Fill the gaps** applies
+the defaults to upcoming programs only where a role has nobody.
+
+`role_default()` in SQL and `defaultFor()` in `index.html` are a pair, like
+`inherit_assignee` / `inheritedAssignee`: `test/migrations.js` runs both over
+the same rows and fails if they disagree.
+
+No name or address is written into the code. While nothing is set, the
+screen offers the defaults agreed on the 20 November 2026 call, matched to the
+Team list by first name, and writes them only when someone presses the button.
+
 ## Suggestions, and commenting on them
 
 The **Suggestions** tab is both the suggestion box and the build plan: anyone on

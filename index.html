@@ -447,6 +447,10 @@
   .rt-email{font-size:.85rem;color:var(--muted);word-break:break-all}
   .rt-yes{color:var(--ok);font-weight:700}
   .rt-no{color:var(--faint)}
+  /* ---- default assignments (1.7) ---- */
+  .df-link{display:flex;justify-content:flex-end;margin:0 0 .8rem}
+  .df-list{list-style:none;margin:.45rem 0 0;padding:0;display:flex;flex-direction:column;gap:.35rem}
+  .df-from{display:inline-block;min-width:9.5rem;font-size:.84rem;color:var(--muted)}
   /* ---- duplicates (1.5) ---- */
   .match-box{border:1px solid var(--warn);background:var(--warn-soft);border-radius:3px;
     padding:.75rem .9rem;margin-top:.7rem}
@@ -685,7 +689,7 @@ const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">
 const val = id => (document.getElementById(id)?.value ?? "").trim();
 
 let session=null, programs=[], roster=[], history=[], links={}, uploads={},
-    categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, busy=false;
+    categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, roleDefaults=[], busy=false;
 let view = { name:"season", tab:"upcoming", id:null, edit:false, editSpeaker:null,
   creating:false, cat:null, speakerId:null, q:"", stype:null, editRoster:false,
   istatus:null, editIdea:null, editStats:false };
@@ -729,7 +733,7 @@ function renderGate(msg, kind) {
 /* ================= data ================= */
 async function loadData() {
   const [pRes, sRes, lRes, uRes, cRes, pcRes, scRes, tRes, iRes, icRes, mRes, ppRes, sgRes,
-         sgcRes, bRes, plRes, dxRes, vRes] = await Promise.all([
+         sgcRes, bRes, plRes, dxRes, vRes, rdRes] = await Promise.all([
     sb.from("programs").select(`id, slug, event_date, title, description, note, kind,
       archived, venue, location, store_url, recording_url,
       program_speakers ( id, topic, confirmation, sort_order,
@@ -776,7 +780,8 @@ async function loadData() {
        and the reviewed tick). Without them every box reads as before. */
     sb.from("deliverables").select("id, received_via, reviewed, reviewed_by, reviewed_at"),
     /* 1.4 / 3.5: the vendor flag, likewise on its own. */
-    sb.from("speakers").select("id, is_vendor, vendor_note")
+    sb.from("speakers").select("id, is_vendor, vendor_note"),
+    sb.from("role_defaults").select("id, role, email, effective_from").order("effective_from")
   ]);
   if (pRes.error) throw pRes.error;
   programs = (pRes.data||[]).map(p => ({ ...p,
@@ -791,6 +796,7 @@ async function loadData() {
   programs.forEach(p => p.program_speakers.forEach(ps => (ps.deliverables||[]).forEach(d => {
     if (dx[d.id]) Object.assign(d, dx[d.id]); })));
   roster = sRes.data || [];
+  roleDefaults = rdRes && !rdRes.error ? (rdRes.data || []) : [];
   const vend = {};
   (vRes && !vRes.error ? (vRes.data||[]) : []).forEach(r => { vend[r.id] = r; });
   roster.forEach(r => { r.is_vendor = !!(vend[r.id] && vend[r.id].is_vendor);
@@ -1141,6 +1147,32 @@ const personFor = (programId, role) => (progPeople[programId] || {})[role] || ""
 
 const inheritedAssignee = (p, t) =>
   personFor(p.id, (t.owner_role||"").trim().toLowerCase());
+
+/* ---- default assignments (1.7) ----
+   Who a NEW program gets in a role: the latest default whose start date is
+   on or before the program's event date. Mirrors role_default() in SQL;
+   test/migrations.js runs both over the same rows, so if you change one,
+   change both. Moderator is per program, so it is not offered here. */
+const DEFAULT_ROLES = PROGRAM_ROLES.filter(r => r.id !== "moderator");
+const START_OF_TIME = "2000-01-01";
+function defaultFor(role, onIso){
+  const r = String(role||"").trim().toLowerCase(), on = onIso || isoOf(todayUTC());
+  const hit = roleDefaults
+    .filter(d => (d.role||"").trim().toLowerCase() === r && String(d.effective_from) <= on)
+    .sort((a,b) => String(b.effective_from).localeCompare(String(a.effective_from)))[0];
+  return hit ? (hit.email||"").trim().toLowerCase() : "";
+}
+/* The defaults agreed on the 20 November 2026 call. Kept as first names
+   only: emails come from the Team list when someone presses the button,
+   so no address is ever written into this public repository. */
+const PLAN_DEFAULTS = [
+  { role:"coordinator", first:"Deidre", from:START_OF_TIME },
+  { role:"marketing",   first:"Krista", from:START_OF_TIME },
+  { role:"emc_chair",   first:"Jenny",  from:START_OF_TIME },
+  { role:"emc_chair",   first:"Tara",   from:"2027-01-01" }
+];
+const teamByFirst = first => team.filter(t =>
+  String(t.full_name||t.email||"").trim().toLowerCase().split(/[\s@.]/)[0] === first.toLowerCase());
 
 /* Upcoming and live, soonest first — the set the bulk screen works on. */
 const assignable = () => programs
@@ -1811,12 +1843,12 @@ function chrome(inner){
     '<span class="today">' + esc(FMT_FULL.format(todayUTC())) + "<br>" +
     esc(session?.user?.email||"") + '</span><div class="btn-row">' +
     nav("programs-btn","Programs", view.name==="detail" ||
-        (view.name==="season" && !["roster","merge","team","history","ideas","analytics","assign","suggestions"].includes(view.tab))) +
+        (view.name==="season" && !["roster","merge","team","history","ideas","analytics","defaults","assign","suggestions"].includes(view.tab))) +
     nav("ideas-btn","Ideas",     view.tab==="ideas") +
     nav("sugg-btn","Suggestions", view.tab==="suggestions") +
     nav("stats-btn","Analytics", view.tab==="analytics") +
     nav("roster-btn","Speakers", view.tab==="roster" || view.tab==="merge") +
-    nav("assign-btn","Assignments", view.tab==="assign") +
+    nav("assign-btn","Assignments", view.tab==="assign" || view.tab==="defaults") +
     nav("team-btn","Team",       view.tab==="team") +
     '<button class="btn" id="signout">Sign out</button></div></div></header>' + inner +
     '<footer><span>' + live + " live · " + shelf + " in the catalogue · " +
@@ -2419,7 +2451,8 @@ function ideaForm(i){
 function renderAssign(){
   const live = assignable();
   if (!live.length)
-    return chrome('<section class="panel"><p class="panel-head"><span>Assignments</span>'+
+    return chrome('<div class="df-link"><button class="btn" data-defaults="1">Default assignments →</button></div>'+
+      '<section class="panel"><p class="panel-head"><span>Assignments</span>'+
       "</p><div class=\"callout-note\">No upcoming programs. This screen covers live "+
       "programs that have not happened yet.</div></section>");
 
@@ -2445,7 +2478,8 @@ function renderAssign(){
       personOptions(personFor(p.id, r.id), "— nobody —")+
       "</select></td>").join("")+"</tr>").join("");
 
-  return chrome('<section class="panel"><p class="panel-head"><span>Assignments</span>'+
+  return chrome('<div class="df-link"><button class="btn" data-defaults="1">Default assignments →</button></div>'+
+    '<section class="panel"><p class="panel-head"><span>Assignments</span>'+
     "<span>"+live.length+" upcoming · "+
     (gaps ? gaps+" still to fill" : "all filled")+"</span></p>"+
     '<p class="sub" style="margin:0 0 .6rem;font-size:.85rem;color:var(--faint)">'+
@@ -2455,6 +2489,90 @@ function renderAssign(){
     "the contact without handing over work.</p>"+
     '<div class="pk-scroll"><table class="pk"><thead>'+head+"</thead><tbody>"+
     rows+"</tbody></table></div></section>");
+}
+
+function renderDefaults(){
+  const fmtFrom = d => d && d > START_OF_TIME ? "From "+FMT_YEAR.format(parseISO(d)) : "From the start";
+  const today = isoOf(todayUTC());
+  const blocks = DEFAULT_ROLES.map(r => {
+    const rows = roleDefaults.filter(d => d.role === r.id)
+      .sort((a,b) => String(a.effective_from).localeCompare(String(b.effective_from)));
+    const now = defaultFor(r.id, today);
+    return '<div class="sp-row"><div><div class="sp-name">'+esc(r.label)+"</div>"+
+      '<div class="sp-meta">'+(now ? "Today: "+esc(personLabel(now)) : "No default today")+"</div>"+
+      (rows.length ? '<ul class="df-list">'+rows.map(d =>
+        '<li><span class="df-from">'+esc(fmtFrom(d.effective_from))+"</span> "+
+        '<select class="conf" data-dfset="'+esc(d.id)+'" aria-label="'+esc(r.label+" "+fmtFrom(d.effective_from))+'">'+
+        personOptions(d.email, "— nobody —")+"</select> "+
+        '<button class="mini danger" data-dfdel="'+esc(d.id)+'">Remove</button></li>').join("")+"</ul>"
+        : '<p class="sp-meta" style="margin:.3rem 0 0">Nobody by default.</p>')+
+      "</div></div>";
+  }).join("");
+
+  /* The plan's own defaults, matched to the Team list by first name. Offered
+     only while nothing is set, and only written on a click. */
+  const plan = PLAN_DEFAULTS.map(x => ({ ...x, who: teamByFirst(x.first) }));
+  const canPlan = !roleDefaults.length && plan.every(x => x.who.length === 1);
+  const planBox = roleDefaults.length ? "" :
+    '<div class="callout-note" style="margin-bottom:1rem"><b>Agreed on the 20 November call:</b> '+
+    "Coordinator Deidre; Marketing Krista; EMC Chair Jenny through 31 December 2026, then Tara from "+
+    "1 January 2027. Moderator stays per program.<br>"+
+    (canPlan ? '<button class="btn primary" id="df-plan" style="margin-top:.6rem">Set these defaults</button>'
+      : '<span class="sp-meta">'+esc(plan.filter(x => x.who.length !== 1).map(x => x.first).join(", "))+
+        " is not on the Team list exactly once, so set them by hand below.</span>")+"</div>";
+
+  const upcoming = assignable();
+  const gaps = DEFAULT_ROLES.reduce((n, r) => n + upcoming.filter(p =>
+    !personFor(p.id, r.id) && defaultFor(r.id, p.event_date)).length, 0);
+
+  return chrome('<button class="back" data-assignback>← Assignments</button>'+
+    '<section class="panel"><p class="panel-head"><span>Default assignments</span><span>by role, with a start date</span></p>'+
+    '<p class="sub" style="margin:0 0 1rem;max-width:66ch;color:var(--muted)">A new program gets whoever '+
+    "holds each role on its event date. After that the program owns it: change it on the program, or in "+
+    "Assignments, and only that program changes. Changing a default here does not reach back into programs "+
+    "already created.</p>"+planBox+blocks+
+    '<div class="add-row"><div class="field" style="min-width:9rem;flex:.6"><label class="field-label" for="df-role">Role</label>'+
+      '<select id="df-role">'+DEFAULT_ROLES.map(r => '<option value="'+r.id+'">'+esc(r.label)+"</option>").join("")+"</select></div>"+
+      '<div class="field"><label class="field-label" for="df-email">Person</label><select id="df-email">'+
+        personOptions("", "— choose —")+"</select></div>"+
+      '<div class="field" style="min-width:9rem;flex:.6"><label class="field-label" for="df-from">Starting</label>'+
+        '<input type="date" id="df-from" aria-describedby="df-from-hint"></div>'+
+      '<button class="btn" id="df-add">Add default</button></div>'+
+    '<p class="sub" id="df-from-hint" style="font-size:.82rem;color:var(--faint)">Leave the date blank to apply from the start.</p>'+
+    "</section>"+
+    '<section class="panel"><p class="panel-head"><span>Upcoming programs with a gap</span><span>'+gaps+"</span></p>"+
+    (gaps ? '<p class="sub" style="margin:0 0 .7rem">'+gaps+(gaps===1?" role":" roles")+" on upcoming programs "+
+      "have nobody, where a default would now name someone. Filling them leaves every role that is already set alone.</p>"+
+      '<button class="btn" id="df-fill">Fill the gaps from the defaults</button>'
+      : '<p class="sub" style="margin:0">Nothing to fill.</p>')+"</section>");
+}
+
+async function addDefault(){
+  const role = val("df-role"), email = val("df-email"), from = val("df-from") || START_OF_TIME;
+  if (!role || !email) { toast("Choose a role and a person", true); return; }
+  if (roleDefaults.some(d => d.role === role && String(d.effective_from) === from)) {
+    toast("That role already has a default starting then — change it in the list", true); return; }
+  await mutate(() => sb.from("role_defaults").insert({ role, email, effective_from: from }), "Default added");
+}
+async function setPlanDefaults(){
+  const rows = PLAN_DEFAULTS.map(x => ({ role:x.role, email: teamByFirst(x.first)[0]?.email, effective_from:x.from }));
+  if (rows.some(r => !r.email)) { toast("Not everyone is on the Team list", true); return; }
+  if (!confirm("Set the defaults agreed on 20 November?\n\n"+rows.map(r =>
+      (PROGRAM_ROLES.find(x => x.id === r.role)||{}).label+": "+personLabel(r.email)+
+      (r.effective_from > START_OF_TIME ? " from "+r.effective_from : "")).join("\n"))) return;
+  await mutate(() => sb.from("role_defaults").insert(rows), "Defaults set");
+}
+async function fillGaps(){
+  const rows = [];
+  assignable().forEach(p => DEFAULT_ROLES.forEach(r => {
+    const who = defaultFor(r.id, p.event_date);
+    if (!personFor(p.id, r.id) && who) rows.push({ program_id:p.id, role:r.id, email:who });
+  }));
+  if (!rows.length) return;
+  if (!confirm("Fill "+rows.length+(rows.length===1?" gap":" gaps")+" on upcoming programs from the defaults?\n\n"+
+               "Only roles with nobody in them are filled.")) return;
+  await mutate(() => sb.from("program_people").upsert(rows, { onConflict:"program_id,role" }),
+    rows.length+(rows.length===1?" gap":" gaps")+" filled");
 }
 
 function renderTeam(){
@@ -2550,6 +2668,7 @@ function arrivalsPanel(){
 function renderSeason(){
   if (view.creating) return chrome(newProgramForm());
   if (view.tab==="assign") return renderAssign();
+  if (view.tab==="defaults") return renderDefaults();
   if (view.tab==="team") return renderTeam();
   if (view.tab==="ideas") return renderIdeas();
   if (view.tab==="suggestions") return renderSuggestions();
@@ -2684,6 +2803,9 @@ function newProgramForm(){
     "Past program — record it for the catalogue, no docket</label>" +
     '<p class="sub" style="margin:.2rem 0 0;font-size:.85rem;color:var(--faint)">' +
     "Tick this for anything already delivered. It goes in the catalogue and generates no tasks.</p>" +
+    '<p class="sub" style="margin:.2rem 0 0;font-size:.85rem;color:var(--faint)">' +
+    "The coordinator, marketing and EMC Chair come from the default assignments for its date; " +
+    "change them on the program afterwards if this one is different.</p>" +
     '<div class="form-actions"><button class="btn primary" id="np-save">Create program</button>' +
     '<button class="btn" data-back>Cancel</button></div></div></section>';
 }
@@ -3380,6 +3502,15 @@ function wire(){
     render(); window.scrollTo(0,0);
   });
   document.getElementById("nu-add")?.addEventListener("click", addUser);
+  on("[data-defaults]","click",()=>{ view={ ...view, name:"season", tab:"defaults" }; render(); window.scrollTo(0,0); });
+  on("[data-assignback]","click",()=>{ view={ ...view, name:"season", tab:"assign" }; render(); window.scrollTo(0,0); });
+  document.getElementById("df-add")?.addEventListener("click", addDefault);
+  document.getElementById("df-plan")?.addEventListener("click", setPlanDefaults);
+  document.getElementById("df-fill")?.addEventListener("click", fillGaps);
+  on("[data-dfset]","change",el=>mutate(()=>sb.from("role_defaults")
+    .update({ email: el.value }).eq("id", el.getAttribute("data-dfset"))));
+  on("[data-dfdel]","click",el=>{ if (confirm("Remove this default?\n\nPrograms already created keep who they have."))
+    mutate(()=>sb.from("role_defaults").delete().eq("id", el.getAttribute("data-dfdel")), "Default removed"); });
   document.getElementById("rs-edit")?.addEventListener("click", ()=>{
     view={ ...view, editRoster:true }; render(); });
   document.getElementById("rs-cancel")?.addEventListener("click", ()=>{

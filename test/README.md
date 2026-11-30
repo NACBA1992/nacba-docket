@@ -276,3 +276,15 @@ photo; `real.jpg` is stored byte-for-byte; a JPEG cut short is refused; a
 PNG labelled JPEG is stored as PNG. Downscaling large images was asked for
 only if it did not conflict with the README's "nothing is resized" rule —
 it does, so it was not added.
+
+    node test/defaults.js
+
+1.7, default assignments. The boundary in the plan — one EMC Chair through
+31 December 2026, the next from 1 January 2027 — is decided by the
+program's date, not today's, so it is pinned on both days. `role_default`
+(SQL) and `defaultFor` (JS) are a new pair that must agree; `migrations.js`
+loads `index.html` and runs both over the same rows and 42 role/date
+combinations, and re-checks the old pair (`inherit_assignee` /
+`inheritedAssignee`) on tasks created from defaults. The plan's defaults are
+matched to the Team list by first name at the click, so the test asserts
+the insert carries the fixture team's invented addresses.
