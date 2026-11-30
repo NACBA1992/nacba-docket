@@ -106,6 +106,19 @@ ever one is read out.
 programs start near the top of the screen. Open it for the program-by-program list.
 That choice is remembered too.
 
+## Deadlines, and putting them in Outlook
+
+Each program page has a **Deadlines** panel: every deliverable, its due date,
+its tier, how many of how many are in, and who still owes it. **Add to
+calendar** on a row saves an `.ics` file — built in the browser, nothing is
+sent anywhere — that Outlook, Apple Calendar and Google all open: an all-day
+event on the due date, a reminder at 9 a.m. the day before, a checklist of who
+owes what, and a link back to the program. **Add all to calendar** saves every
+open deadline at once. The dashboard's today list has the same button.
+
+The link is `index.html#p=<program id>`; opening it signs you in as usual and
+lands on that program.
+
 ## The speaker roster
 
 **Speakers** opens on a table: name, email, how many programs, whether a

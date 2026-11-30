@@ -466,6 +466,15 @@
   .rt-email{font-size:.85rem;color:var(--muted);word-break:break-all}
   .rt-yes{color:var(--ok);font-weight:700}
   .rt-no{color:var(--faint)}
+  /* ---- tiers as a chip, anywhere (2.1); red only for overdue and urgent ---- */
+  .tier{display:inline-block;font-size:.72rem;font-weight:600;padding:.14rem .5rem;border-radius:100px;
+    white-space:nowrap;background:var(--surface-2);color:var(--muted);border:1px solid var(--rule)}
+  .tier.t-overdue,.tier.t-urgent{background:var(--critical-soft);color:var(--critical);border-color:var(--critical)}
+  .tier.t-soon{background:var(--warn-soft);color:var(--warn);border-color:var(--warn)}
+  .tier.t-later{background:var(--accent-soft);color:var(--accent);border-color:var(--brand)}
+  .tier.t-complete{background:var(--ok-soft);color:var(--ok);border-color:var(--ok)}
+  .tier.t-held,.tier.t-na{color:var(--faint)}
+  table.dl-t{min-width:36rem}
   /* ---- default assignments (1.7) ---- */
   .df-link{display:flex;justify-content:flex-end;margin:0 0 .8rem}
   .df-list{list-style:none;margin:.45rem 0 0;padding:0;display:flex;flex-direction:column;gap:.35rem}
@@ -1720,6 +1729,70 @@ function programDeliverables(p){
              noSpeakers: !p.program_speakers.length, notNeeded,
              tier: tierOf({ done: complete, notNeeded, due, event: ev }) };
   });
+}
+
+/* ================= Add to calendar (1.9) =================
+   A real .ics file built in the browser — no server, nothing sent anywhere.
+   Outlook, Apple Calendar and Google all import it. Each deadline is an
+   all-day event on its due date with a reminder at 9 a.m. the day before,
+   a checklist of what is due and from whom, and a link back to the
+   program (index.html#p=<id>, which opens that program after sign-in). */
+const programLink = id => new URL("index.html", location.href).href.split("#")[0] + "#p=" + id;
+const icsDate = d => isoOf(d).replace(/-/g, "");
+const icsText = t => String(t).replace(/\\/g,"\\\\").replace(/;/g,"\\;").replace(/,/g,"\\,").replace(/\r?\n/g,"\\n");
+/* RFC 5545 folds lines at 75 octets, never inside a character. */
+function icsFold(line){
+  const out = []; let cur = "", bytes = 0;
+  for (const ch of Array.from(line)) {
+    const b = new TextEncoder().encode(ch).length;
+    if (bytes + b > (out.length ? 74 : 75)) { out.push(cur); cur = ""; bytes = 0; }
+    cur += ch; bytes += b;
+  }
+  out.push(cur);
+  return out.join("\r\n ");
+}
+function icsEvent(e){
+  const stamp = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d+Z$/,"Z");
+  return ["BEGIN:VEVENT", "UID:"+e.uid, "DTSTAMP:"+stamp,
+    "DTSTART;VALUE=DATE:"+icsDate(e.date), "DTEND;VALUE=DATE:"+icsDate(addDays(e.date,1)),
+    "SUMMARY:"+icsText(e.summary), "DESCRIPTION:"+icsText(e.lines.join("\n")),
+    "URL:"+e.url, "TRANSP:TRANSPARENT",
+    "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:"+icsText(e.summary), "TRIGGER:-PT15H", "END:VALARM",
+    "END:VEVENT"];
+}
+function icsFile(events){
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//NACBA//Speaker Docket//EN",
+          "CALSCALE:GREGORIAN", "METHOD:PUBLISH"]
+    .concat(...events.map(icsEvent), ["END:VCALENDAR"]).map(icsFold).join("\r\n") + "\r\n";
+}
+/* One deadline as an event: what is due, and the checklist of who owes it. */
+function deadlineEvent(p, d){
+  const url = programLink(p.id);
+  const lines = [d.label + " due for " + p.title + " (" + FMT_FULL.format(parseISO(p.event_date)) + ")",
+    tierLabel(d.tier) + (d.total ? " \u00b7 " + d.done + " of " + d.total + " in" : ""), ""];
+  if (d.noSpeakers) lines.push("\u2610 No speakers named yet");
+  else if (d.type.scope === "program")
+    lines.push((d.done ? "\u2611 " : "\u2610 ") + d.label + " \u2014 one for the program, from any speaker");
+  else d.rows.forEach(r => lines.push((r.na ? "\u2014 " : r.done ? "\u2611 " : "\u2610 ") + r.name +
+    (r.na ? " (not needed)" : "")));
+  lines.push("", "Open the program: " + url);
+  return { uid: p.id + "-" + d.item + "@docket.nacba.org", date: d.due,
+           summary: d.label + " due \u2014 " + p.title, lines, url };
+}
+/* A docket task as an event, for the today list. */
+function taskEvent(p, t){
+  const url = programLink(p.id), due = addDays(parseISO(p.event_date), t.offset_days);
+  return { uid: t.id + "@docket.nacba.org", date: due, summary: t.task + " \u2014 " + p.title, url,
+    lines: [p.title + " (" + FMT_FULL.format(parseISO(p.event_date)) + ")", "",
+            "\u2610 " + t.task, (t.owner_role ? "Owner: " + t.owner_role : "") +
+            (t.assignee_email ? " \u00b7 " + personLabel(t.assignee_email) : ""),
+            "", "Open the program: " + url] };
+}
+function downloadIcs(events, name){
+  if (!events.length) { toast("Nothing to add", true); return; }
+  saveBlob(new Blob([icsFile(events)], { type:"text/calendar;charset=utf-8" }), nameSlug(name) + ".ics");
+  toast(events.length === 1 ? "Calendar file saved — open it to add to Outlook"
+                            : events.length + " deadlines saved — open the file to add them to Outlook");
 }
 
 function alertsFor(p){
@@ -3175,6 +3248,20 @@ function renderDetail(){
       '<button class="btn primary" data-statsgo="'+p.id+'">Record statistics</button></div>'
     : "";
 
+  /* Deadlines for every deliverable, with their tier, who is missing, and a
+     way to put each one in Outlook (1.9). */
+  const dls = programDeliverables(p);
+  const deadlinePanel = p.archived ? "" : '<section class="panel" id="deadlines-panel"><p class="panel-head"><span>Deadlines</span>'+
+    '<button class="mini" data-icsall="'+p.id+'">Add all to calendar</button></p>'+
+    '<div class="dk-scroll"><table class="dk dl-t"><thead><tr><th>Due</th><th>What</th><th>Status</th><th>In</th><th>Still owed by</th><th></th></tr></thead><tbody>'+
+    dls.map(d => '<tr class="dl-row"><td class="c-date">'+esc(FMT_SHORT.format(d.due))+"</td>"+
+      '<td class="c-task">'+esc(d.label)+(d.type.scope==="program" ? ' <span class="sp-meta">one per program</span>' : "")+"</td>"+
+      '<td><span class="tier t-'+d.tier+'">'+esc(tierLabel(d.tier))+"</span></td>"+
+      '<td class="c-by">'+(d.noSpeakers ? "—" : d.done+" of "+d.total)+"</td>"+
+      '<td class="c-by">'+(d.noSpeakers ? "no speakers yet" : esc(d.missing.join(", ")) || "—")+"</td>"+
+      '<td><button class="mini" data-ics="'+p.id+"|"+d.item+'">Add to calendar</button></td></tr>').join("")+
+    "</tbody></table></div></section>";
+
   /* what speakers have sent in */
   const inboxPanel = submissionsPanel(p);
 
@@ -3190,7 +3277,7 @@ function renderDetail(){
 
   return chrome('<button class="back" data-back>← All programs</button>'+head+statsPrompt+
     (needsStats ? statsPanel : "")+
-    catPanel+speakersPanel+inboxPanel+pkgPanel+(needsStats ? "" : statsPanel)+docket+historyPanel(p.id));
+    catPanel+speakersPanel+deadlinePanel+inboxPanel+pkgPanel+(needsStats ? "" : statsPanel)+docket+historyPanel(p.id));
 }
 
 function editProgramForm(p){
@@ -3686,6 +3773,22 @@ function wire(){
   on("[data-calspan]","click",el=>{
     calSpan = el.getAttribute("data-calspan")==="quarter" ? "quarter" : "month";
     setPref("calSpan",calSpan); render(); });
+  on("[data-ics]","click",el=>{
+    const [pid, item] = (el.getAttribute("data-ics")||"").split("|");
+    const p = programs.find(x => x.id === pid); if (!p) return;
+    const d = programDeliverables(p).find(x => x.item === item); if (!d) return;
+    downloadIcs([deadlineEvent(p, d)], d.short + "-" + p.title);
+  });
+  on("[data-icsall]","click",el=>{
+    const p = programs.find(x => x.id === el.getAttribute("data-icsall")); if (!p) return;
+    downloadIcs(programDeliverables(p).filter(d => d.tier !== "complete" && d.tier !== "na")
+      .map(d => deadlineEvent(p, d)), "deadlines-" + p.title);
+  });
+  on("[data-icstask]","click",el=>{
+    const p = programs.find(x => x.tasks.some(t => t.id === el.getAttribute("data-icstask"))); if (!p) return;
+    const t = p.tasks.find(x => x.id === el.getAttribute("data-icstask"));
+    downloadIcs([taskEvent(p, t)], t.task.slice(0,40) + "-" + p.title);
+  });
   on("[data-caldl]","click",()=>{
     calDeadlines = !calDeadlines; setPref("calDeadlines", calDeadlines ? "1" : "0"); render(); });
   on("[data-calnav]","click",el=>{
@@ -3878,6 +3981,12 @@ async function boot(){
       document.getElementById("so2").addEventListener("click", async ()=>{
         await sb.auth.signOut(); session=null; renderGate(); });
       return;
+    }
+    /* A link from a calendar entry (1.9): index.html#p=<program id>. */
+    const want = /#p=([0-9a-zA-Z-]+)/.exec(location.hash || "");
+    if (want && programs.some(p => p.id === want[1])) {
+      view = { ...view, name:"detail", id: want[1], edit:false, editSpeaker:null, editStats:false };
+      loadHistory(want[1]).then(() => { if (view.name === "detail" && view.id === want[1]) render(); });
     }
     render();
   } catch(e){

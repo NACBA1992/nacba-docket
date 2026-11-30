@@ -297,3 +297,13 @@ inside one month `<section>` before looking, because a program's title is
 printed many times on the page. `calendar.js` now pins deadlines off: its
 assertions are about where *programs* fall ("December is not in
 November"), and a December program's bio deadline legitimately is.
+
+    node test/ics.js
+
+1.9, Add to calendar. The `.ics` is generated for real and read back the
+way a calendar program reads it: CRLF endings, folding at 75 octets that
+never splits a multi-byte character (the fixture title has em dashes and is
+long enough to fold), an all-day DTSTART, escaped commas and semicolons —
+an unescaped comma in a title silently truncates the field in Outlook — the
+checklist, and a stable UID. The link inside it is then proved by booting
+the app with `#p=<id>` in the address and checking where it lands.
