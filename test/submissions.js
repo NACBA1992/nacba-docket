@@ -105,7 +105,13 @@ const html=app.innerHTML;
 check('the program page says it without a click:',[
  ['there is a submissions panel', ()=>/What speakers have sent/.test(html)],
  ['it counts what is in hand', ()=>/3 of 5 in hand/.test(html)],
- ['it flags the unternticked'.replace('tern','') , ()=>/untick/.test(html)],
+ // Until the November 2026 build this asserted an "unticked" flag: uploads
+ // never marked anything received. The build plan reverses that decision --
+ // arriving is receiving -- so the same fixture (files in, boxes unticked)
+ // must now read as received, and say these came before receipts were
+ // automatic, with a one-click way to record them.
+ ['what arrived counts as received, ticked or not', ()=>/chip-ok">\u2713 received/.test(html) && !/untick/.test(html)],
+ ['and says it came before receipts were automatic', ()=>/sent before receipts were automatic/.test(html) && /id="sub-recv"/.test(html)],
  ['the headshot offers the image', ()=>/data-dlshot="s1"/.test(html)],
  ['both bio lengths can be copied', ()=>/data-bio="s1" data-which="short"/.test(html) &&
     /data-bio="s1" data-which="full"/.test(html)],

@@ -1,5 +1,5 @@
 const fs=require('fs'),vm=require('vm');
-let s=fs.readFileSync('/Users/tarasalinas/Documents/Claude/Projects/NACBA Build/nacba-docket/index.html','utf8')
+let s=fs.readFileSync(require('path').join(__dirname,'..','index.html'),'utf8')
  .split('<script type="module">')[1].split('</script>')[0];
 s=s.replace(/^import .*$/m,'')
    .replace(/^const sb =.*$/m,'var sb={auth:{onAuthStateChange(){},getSession:async()=>({data:{}})}};')

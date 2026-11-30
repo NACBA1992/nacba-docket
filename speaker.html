@@ -9,6 +9,9 @@
 <meta name="theme-color" content="#0B243A">
 <title>NACBA Speaker Packet</title>
 <style>
+  .bio-choice{border:none;padding:0;margin:0 0 1rem;display:flex;flex-direction:column;gap:.35rem}
+  .bio-opt{display:flex;gap:.5rem;align-items:center;font-size:.95rem;cursor:pointer}
+  .bio-opt input{width:16px;height:16px;margin:0}
   :root{
     --ground:#F0F3F6; --surface:#FFF; --surface-2:#F6F8FA;
     --ink:#0B243A; --muted:#52657A; --faint:#8497A9;
@@ -290,10 +293,31 @@ const todayUTC = () => { const n=new Date(); return new Date(Date.UTC(n.getFullY
 const diffDays = (a,b) => Math.round((b-a)/DAY);
 const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
+/* How long the program runs, and when. Same three functions as index.html:
+   minutes from the program (90 unless set), start time Pacific (12:00 unless
+   set), so a four-hour workshop says four hours here too. */
+const minutesOf = p => { const n = Math.round(Number(p && p.duration_minutes));
+  return n > 0 ? n : 90; };
+const startOf = p => { const m = /^(\d{1,2}):(\d{2})/.exec(String((p && p.start_time) || ""));
+  return m ? Number(m[1])*60 + Number(m[2]) : 12*60; };
+function lengthLabel(min){
+  const h = Math.floor(min/60), m = min % 60;
+  return [h ? h + (h===1 ? " hour" : " hours") : "",
+          m ? m + (m===1 ? " minute" : " minutes") : ""].filter(Boolean).join(" ");
+}
+const clockOf = mins => { mins = ((mins % 1440) + 1440) % 1440;
+  const h = Math.floor(mins/60), m = mins % 60;
+  return { t: (h % 12 || 12) + ":" + String(m).padStart(2,"0"), ap: h < 12 ? "a.m." : "p.m." }; };
+function timeRange(p, shift){
+  const s = startOf(p) + (shift||0)*60, a = clockOf(s), b = clockOf(s + minutesOf(p));
+  return a.ap === b.ap ? a.t+" – "+b.t+" "+b.ap : a.t+" "+a.ap+" – "+b.t+" "+b.ap;
+}
+
 /* The speaker-facing slice of the docket. Offsets match db/01_schema.sql. */
 const MILESTONES = [
-  { off:-35, name:"Signed Speaker Agreement",  items:["agreement"], up:"other",
-    href:"agreement.html", tplLabel:"Open your agreement",
+  /* Signed on screen since November 2026, so there is nothing to upload. */
+  { off:-35, name:"Signed Speaker Agreement",  items:["agreement"],
+    href:"agreement.html", tplLabel:"Read and sign your agreement",
     note:"Needed before NACBA can publish any marketing for the program.",
     detail:
       "<p>Two commitments in the agreement shape your materials, so they are worth " +
@@ -396,7 +420,7 @@ const UPLOAD_KINDS = [
   { id:"headshot",   label:"Headshot" },
   { id:"outline",    label:"Written materials / outline" },
   { id:"powerpoint", label:"PowerPoint" },
-  { id:"other",      label:"Signed agreement or something else" }
+  { id:"other",      label:"Something else" }
 ];
 const MAX_BYTES = 10 * 1024 * 1024;
 const kb = n => n >= 1048576 ? (n/1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n/1024)) + " KB";
@@ -424,14 +448,27 @@ function render(d) {
     .map(m => ({ ...m, due: addDays(ev, m.off) }))
     .sort((a,b) => a.due - b.due || a.off - b.off)
     .map(m => {
-      const done = m.items.length > 0 && m.items.every(i => recv[i]?.received);
+      /* 2.3: an item that is one per program counts as in when any speaker
+         on the program has sent it — a co-panelist's slide deck covers it. */
+      const has = i => recv[i]?.received || recv[i]?.not_needed ||
+        (recv[i]?.scope === "program" && recv[i]?.program_received);
+      /* 2.4: staff can mark an item not needed; the speaker is told so. */
+      const nn = m.items.length > 0 && m.items.every(i => recv[i]?.not_needed);
+      const byCo = m.items.length > 0 && m.items.every(has) && !m.items.every(i => recv[i]?.received || recv[i]?.not_needed);
+      const done = m.items.length > 0 && m.items.every(has);
       const sent = !done && m.up && (d.uploads||[]).some(u => u.kind === m.up);
       const overdue = !done && !sent && m.due < today && m.items.length > 0;
       const soon = !done && !overdue && diffDays(today, m.due) <= 7 && m.due >= today;
       const cls = done ? "done" : (sent ? "sent" : (overdue ? "late" : (soon ? "soon" : "")));
+      /* Sending it is NACBA receiving it (November 2026): the database ticks
+         the box itself on upload. "sent" covers the moment between the upload
+         and the next load of the packet, and a file of a kind that proves
+         nothing on its own, such as "something else". */
       const badge = m.items.length
-        ? (done ? '<span class="status st-ok">received</span>'
-          : sent ? '<span class="status st-sent">you sent this</span>'
+        ? (nn ? '<span class="status st-ok">not needed</span>'
+          : (m.items[0] === "agreement" && d.signature) ? '<span class="status st-ok">signed</span>'
+          : done ? '<span class="status st-ok">' + (byCo ? "received from a co-panelist" : "received") + "</span>"
+          : sent ? '<span class="status st-ok">received \u2014 thank you</span>'
                  : '<span class="status st-wait">awaiting</span>')
         : "";
       const rel = m.due < today
@@ -522,7 +559,28 @@ function render(d) {
     '<p class="sub">Write this once and we keep it. It is what the moderator reads out, ' +
     "what goes beside your name when we promote the program, and what we reuse the next " +
     "time you speak \u2014 so you should not be asked for it again.</p>" +
-    '<div class="panel"><div class="bio-form">' +
+    '<div class="panel">' +
+    /* 3.2: this program can use the default, or have its own. */
+    '<fieldset class="bio-choice"><legend class="up-label">For this program</legend>' +
+    '<label class="bio-opt"><input type="radio" name="bio-mode" id="bio-mode-default" value="default" checked> ' +
+      "Use my default biography</label>" +
+    '<label class="bio-opt"><input type="radio" name="bio-mode" id="bio-mode-program" value="program"> ' +
+      "Write a biography just for this program</label>" +
+    '<p class="up-status" id="bio-mode-status"></p></fieldset>' +
+
+    '<div class="bio-form" id="bio-program-box" hidden>' +
+    '<p class="sub" style="margin:0 0 .6rem">Used for this program only. Your default stays as it is ' +
+    "unless you tick the box below.</p>" +
+    '<label class="up-label" for="pbio-short">Short version, for this program</label>' +
+    '<textarea id="pbio-short" rows="3"></textarea>' +
+    '<label class="up-label" for="pbio-full">Full version, for this program</label>' +
+    '<textarea id="pbio-full" rows="8"></textarea>' +
+    '<label class="bio-opt"><input type="checkbox" id="pbio-also"> Also make this my default biography</label>' +
+    '<button class="btn primary" id="pbio-go">Save for this program</button>' +
+    '<p class="up-status" id="pbio-status"></p></div>' +
+
+    '<div class="bio-form" id="bio-default-box">' +
+    '<p class="up-head" style="margin:0 0 .4rem">Your default biography</p>' +
 
     '<label class="up-label" for="bio-short">Short version \u2014 for your introduction on air</label>' +
     '<textarea id="bio-short" rows="3" placeholder="Two sentences. Who you are, where you practice, ' +
@@ -538,7 +596,7 @@ function render(d) {
     '<input type="text" id="bio-li" placeholder="https://www.linkedin.com/in/\u2026">' +
 
     '<button class="btn primary" id="bio-go">Save my biography</button>' +
-    '<p class="up-status" id="bio-status">Loading what we already have\u2026</p>' +
+    '<p class="up-status" id="bio-status">Loading what we already have\u2026</p></div>' +
 
     '<div class="up-sent"><p class="up-head">Your headshot</p>' +
     '<p class="sub" style="margin:0 0 .5rem">Used for NACBA promotion only, and kept against ' +
@@ -566,13 +624,16 @@ function render(d) {
 
 
   const late = MILESTONES.some(m =>
-    m.items.length && addDays(ev, m.off) < today && !m.items.every(i => recv[i]?.received));
+    m.items.length && addDays(ev, m.off) < today &&
+    !m.items.every(i => recv[i]?.received || recv[i]?.not_needed ||
+      (recv[i]?.scope === "program" && recv[i]?.program_received)));
 
   app.innerHTML =
     "<header>" + brand() +
     '<p class="eyebrow">Education Committee · Speaker Packet</p>' +
     "<h1>" + esc(d.program.title) + "</h1>" +
-    '<p class="when">' + esc(FMT_FULL.format(ev)) + "  ·  12:00 – 1:30 p.m. Pacific  ·  " +
+    '<p class="when">' + esc(FMT_FULL.format(ev)) + "  ·  " + esc(timeRange(d.program)) +
+    " Pacific (" + esc(lengthLabel(minutesOf(d.program))) + ")  ·  " +
     (days < 0 ? Math.abs(days) + " days ago" : (days === 0 ? "today" : days + " days away")) +
     '</p><p class="greet">Thank you for presenting for NACBA, <b>' +
     esc(d.speaker.full_name) + "</b>." +
@@ -654,6 +715,10 @@ function render(d) {
       else if (!res?.ok) { say(res?.error || "That didn't send.", "err"); }
       else {
         packet.uploads = [res.upload, ...(packet.uploads || [])];
+        /* The database has just ticked the matching box (1.3); say so here
+           without waiting for a reload. "other" ticks nothing. */
+        const item = { bio:"bio", headshot:"headshot", outline:"outline", powerpoint:"powerpoint" }[res.upload.kind];
+        (packet.deliverables || []).forEach(x => { if (x.item === item) x.received = true; });
         say("Sent — thank you. " + file.name + " reached your coordinator.", "ok");
         input.value = "";
         const keep = status.textContent, cls = status.className;
@@ -740,6 +805,10 @@ function wireBio(d){
       shortEl.value = r.bio_short || "";
       fullEl.value  = r.bio || "";
       liEl.value    = r.linkedin || "";
+      /* 3.2: this booking's choice, and its own text if it has one. */
+      if (pShort) pShort.value = r.program_bio_short || "";
+      if (pFull)  pFull.value  = r.program_bio || "";
+      setMode(r.bio_mode === "program" ? "program" : "default");
       recount();
       showShot(r.has_headshot ? (r.headshot_at || true) : null);
       say(status, r.bio_updated_at
@@ -748,6 +817,48 @@ function wireBio(d){
         : "", r.bio_updated_by === "staff" ? "" : "");
     } catch (e) { say(status, "", ""); recount(); showShot(null); }
   })();
+
+  /* ---- one program, or the default (3.2) ---- */
+  const pShort = document.getElementById("pbio-short"), pFull = document.getElementById("pbio-full");
+  const pAlso = document.getElementById("pbio-also"), pGo = document.getElementById("pbio-go");
+  const pStat = document.getElementById("pbio-status"), mStat = document.getElementById("bio-mode-status");
+  const mDef = document.getElementById("bio-mode-default"), mProg = document.getElementById("bio-mode-program");
+  const pBox = document.getElementById("bio-program-box");
+  function setMode(mode){
+    if (mDef)  mDef.checked  = mode !== "program";
+    if (mProg) mProg.checked = mode === "program";
+    if (pBox)  pBox.hidden   = mode !== "program";
+  }
+  mProg?.addEventListener("change", () => { setMode("program"); say(mStat, ""); });
+  mDef?.addEventListener("change", async () => {
+    setMode("default");
+    try {
+      const { data: r, error } = await sb.rpc("speaker_save_program_bio", {
+        tok, p_mode: "default", p_bio: "", p_bio_short: "", p_also_default: false });
+      if (error || !r?.ok) say(mStat, r?.error || "That didn't save. Please try again.", "err");
+      else say(mStat, "This program will use your default biography.", "ok");
+    } catch (e) { say(mStat, "That didn't save. Please try again.", "err"); }
+  });
+  pGo?.addEventListener("click", async () => {
+    if (!pShort.value.trim() && !pFull.value.trim()) {
+      say(pStat, "Write something first \u2014 even a couple of sentences helps.", "err"); return;
+    }
+    pGo.disabled = true; say(pStat, "Saving\u2026");
+    try {
+      const { data: r, error } = await sb.rpc("speaker_save_program_bio", {
+        tok, p_mode: "program", p_bio: pFull.value, p_bio_short: pShort.value,
+        p_also_default: !!pAlso?.checked });
+      if (error)       say(pStat, "That didn't save. Please try again, or email your coordinator.", "err");
+      else if (!r?.ok) say(pStat, r?.error || "That didn't save.", "err");
+      else {
+        say(pStat, pAlso?.checked
+          ? "Saved for this program, and as your default."
+          : "Saved for this program. Your default biography is unchanged.", "ok");
+        if (pAlso?.checked) { shortEl.value = pShort.value; fullEl.value = pFull.value; recount(); }
+      }
+    } catch (e) { say(pStat, "That didn't save. Please try again.", "err"); }
+    pGo.disabled = false;
+  });
 
   /* ---- save the text ---- */
   go.addEventListener("click", async () => {

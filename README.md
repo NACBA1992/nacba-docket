@@ -82,6 +82,22 @@ The three conflicting materials deadlines in the source documents are resolved h
 materials are **due at T−14**, **overdue at T−7** (the CLE filing cutoff), and the
 48-hour item from §6.2 is *QC review complete* — not receipt of materials.
 
+## The dashboard
+
+The app opens on the **Dashboard**; **Programs** is still a tab. Top to bottom:
+
+1. **My list** — everything open that is yours, sorted by tier: tasks assigned
+   to you, and, on programs where you are the coordinator, every deliverable a
+   speaker still owes, named by who owes it. "Showing" switches to a
+   teammate's list. Anything Later is held back behind a count. Each item opens
+   its program and has **Add to calendar**.
+2. **Deliverables by program** — one line per upcoming program with "N of M
+   complete" and its tier. Click it to see, inline, what is missing, who owes
+   it, who is chasing it, and the latest note.
+3. **Recent programs** — registrations and live attendance for the last five
+   programs with statistics, side by side, and a link to the full Analytics.
+4. **The next 30 days** — programs and open deadlines, by date.
+
 ## The season screen
 
 Programs show as cards or on a calendar; the **Cards / Calendar** toggle sits in the
@@ -89,6 +105,13 @@ tab row and the choice is remembered per browser. The calendar runs a month or a
 quarter at a time — three months abreast — and `‹ Today ›` steps by one or by three.
 Colour follows the cards: red needs attention, blue is on track, grey has already run.
 Archived catalogue entries are left off it.
+
+**Deadlines** sit on the calendar too, one per deliverable type per program on
+its due date — "Bio · Means Test Update" — coloured by urgency tier: red for
+Overdue and Urgent only, amber for Coming up, blue for Later, green once
+complete, grey for anything on a program that has already been held. Each one
+opens its program, and its title says the tier in words. The **Deadlines**
+button beside Month / Quarter hides them, and that choice is remembered too.
 
 On a wide single month the day cells carry the programme titles. Where that will not
 fit — three months abreast, or a phone — the cells fall back to dots and the titles
@@ -98,6 +121,140 @@ ever one is read out.
 **Needs attention** is a roll-up: one line of counts, closed on arrival, so the
 programs start near the top of the screen. Open it for the program-by-program list.
 That choice is remembered too.
+
+## How urgent something is
+
+One function, `tierOf()` in `index.html`, decides the urgency of every open
+deliverable and task, and every screen that colours by urgency asks it — the
+cards, the docket rows and gates, the calendar, Needs attention and the
+dashboard:
+
+| Tier | When |
+| --- | --- |
+| **Overdue** | the due date has passed |
+| **Urgent** | due within 7 days, or the program itself is within 14 days |
+| **Coming up** | due within 30 days |
+| **Later** | more than 30 days out |
+| **Complete** / **Not needed** | done, or marked not needed |
+
+Red is used for Overdue and Urgent only. A program that has already been held
+is never red: anything still open on it shows grey. Urgent items count toward
+Needs attention along with the overdue ones.
+
+## Deadlines, and putting them in Outlook
+
+Each program page has a **Deadlines** panel: every deliverable, its due date,
+its tier, how many of how many are in, and who still owes it. **Add to
+calendar** on a row saves an `.ics` file — built in the browser, nothing is
+sent anywhere — that Outlook, Apple Calendar and Google all open: an all-day
+event on the due date, a reminder at 9 a.m. the day before, a checklist of who
+owes what, and a link back to the program. **Add all to calendar** saves every
+open deadline at once. The dashboard's today list has the same button.
+
+The link is `index.html#p=<program id>`; opening it signs you in as usual and
+lands on that program.
+
+## The speaker roster
+
+**Speakers** opens on a table: name, email, how many programs, whether a
+headshot and a bio are on file, and the vendor flag. Click a column header to
+sort by it, again to reverse. Search matches every word you type anywhere in
+the name, firm or email, in any order, so "jenny doling" finds "Jenny L.
+Doling, Esq.". The cards are still there behind the **Table / Cards** toggle,
+remembered per browser like the season's Cards / Calendar.
+
+**One profile per person.** Each speaker's page opens with their **Profile**:
+the default headshot (with **Show** to see it), the default biography in both
+lengths, LinkedIn, email, pronunciation and how many programs. Staff can type a
+default bio in for a speaker who will not. Whenever anyone is added to a
+program — found on the roster or not — their profile's headshot and bio count
+as received on that booking straight away (`received_via = 'profile'`), so a
+returning speaker is not chased for them again. The agreement is never carried
+over. The program page says "headshot and bio from their profile" under each
+speaker it applies to.
+
+**A bio for one program.** On their packet page a speaker chooses, for that
+program, **Use my default biography** or **Write a biography just for this
+program**. A program bio is kept on the booking and never overwrites the
+default unless the speaker ticks **Also make this my default biography**.
+Staff can do the same from the speaker's row on the program page (Edit), and
+that never touches the default at all. Copy and Save .txt on a program page
+give the program's bio where it has one; the speaker's own page gives the
+default. Switching a program back to the default keeps its text in case it is
+wanted again.
+
+**Importing from past programs.** Before headshots and bios lived on the
+speaker, they arrived as files on each booking. **Speakers → Import from past
+programs** finds them — headshot photos, plain-text bio files, and bios written
+for one program — and lists every proposed copy into the matching profile
+(matched exactly, through the booking, not by name). Usable items are ticked;
+a Word or PDF bio is listed with a Download button, to be pasted by hand. Nothing
+is copied until someone presses **Copy** and confirms, and only empty fields are
+filled: a profile that already has a headshot or bio is never touched, and that
+is re-checked at the moment of copying. Each copy shows in the change history.
+This was built as part of the November 2026 build and **has not been run**.
+
+**Duplicates.** Adding a speaker to a program looks on the roster first — by
+email, then by name with titles, middle names and suffixes (Esq., J.D., Jr.)
+taken out — and if someone matches, asks rather than creating a second
+profile. For duplicates that already exist, **Merge duplicates** on the
+Speakers screen lists likely pairs and shows two profiles side by side: choose
+whose headshot, bio and contact details win, press Merge, confirm. Every
+booking of the merged-in profile moves to the one kept, with its deliverables,
+uploads and packet link; notes are kept from both; the merge is written to the
+change history. It is refused when both are booked on the same program, since
+one of those bookings would have to be deleted — remove it by hand first.
+
+## Per speaker or per program
+
+Every speaker owes their own **agreement**, **biography** and **headshot**.
+The **webinar outline** and the **slide deck** are owed once per program and
+are complete as soon as any one speaker sends them — the program page, the
+dashboard, the calendar and the speaker packet all count them that way, and a
+co-panelist's packet says "received from a co-panelist". Which is which is a
+setting per deliverable type, on **Assignments → Defaults and deliverables**
+(`deliverable_types` in the database). Every booking still has its own row for
+every type, so switching a type only changes how the rows are counted and can
+be switched back without losing anything.
+
+**Not needed.** Any single deliverable can be marked **Not needed…** from the
+program page — a judge who sends no photo, a panelist added after the outline
+went out — with a short reason, which the database requires and stamps with
+who and when. It then leaves every count (N of M, Needs attention, tiers) and
+shows as "not needed", with the reason, on the program page and in the
+speaker's own packet. A per-program type (outline, slides) can be marked not
+needed for the whole program from the Deadlines panel. **Needed after all**
+undoes it.
+
+## Default assignments
+
+**Assignments → Default assignments** holds who a new program gets in each
+role: Coordinator, Marketing and EMC Chair. Moderator stays per program. Each
+default has a start date, and a program takes whoever holds the role on its
+**event date** — so a chair who hands over on 1 January is right for every
+program either side of it. The defaults are copied onto a program when it is
+created (a trigger on `programs`), and from then on that program owns them:
+change it on the program and only that program changes. Changing a default
+does not reach back into programs already created; **Fill the gaps** applies
+the defaults to upcoming programs only where a role has nobody.
+
+`role_default()` in SQL and `defaultFor()` in `index.html` are a pair, like
+`inherit_assignee` / `inheritedAssignee`: `test/migrations.js` runs both over
+the same rows and fails if they disagree.
+
+No name or address is written into the code. While nothing is set, the
+screen offers the defaults agreed on the 20 November 2026 call, matched to the
+Team list by first name, and writes them only when someone presses the button.
+
+## Vendors
+
+Deliberately narrow: a **vendor** flag and a short note on the person, and a
+**Vendors** list for the Bonanza Week vendors and sponsored programs. It is
+not a contact system — a vendor is a row on the speaker roster, their company
+is their firm. It builds on the existing `vendor` program type (Sponsored
+Webinar / Vendor Program): anyone who has presented one and is not flagged is
+offered for the list. The list copies every email in one go or saves a .csv
+(generated in the browser; `.csv` files are git-ignored).
 
 ## Suggestions, and commenting on them
 
@@ -150,6 +307,11 @@ description, date and note; speakers on a program and their confirmation status;
 and the persistent speaker record (firm, email, phone, name pronunciation, and
 where the headshot and bio are filed).
 
+**A program has a length.** Minutes, 90 unless someone sets it, and any value
+is allowed. The invitation email, the speaker packet, the agreement, the run
+sheet and the cards all read the start and end time from it, so a 240-minute
+workshop says four hours everywhere rather than 12:00–1:30.
+
 **Moving a date is safe.** Tasks store *offsets*, not dates. Due dates are computed
 from the program's event date, so changing it shifts the whole docket and every
 completed checkbox stays completed.
@@ -186,6 +348,49 @@ whether it has been opened and how often. Setting `revoked = true` on a row in
 `templates/` holds the six packet documents. They are blank templates containing no
 speaker data, which is why they can live in a public repository.
 
+## Signing the agreement
+
+The speaker signs `agreement.html` on screen: they type their full legal name,
+tick **I agree**, and press **Sign**. The database stamps the time. That
+replaces printing, signing, scanning and uploading. The agreement's wording is
+unchanged — `test/agreement.js` renders the page from before the change and
+compares every section word for word.
+
+A signature is per speaker per program and never carried over. It is stored
+in `agreement_signatures` with the exact text the speaker was shown and its
+SHA-256, so the signed copy is the document that was agreed to even if the
+page's wording changes later. Signing again (say after the date moves) adds a
+row; the latest counts and the earlier ones stay. Signing ticks that program's
+agreement as received (`received_via = 'signature'`).
+
+The speaker can download a signed PDF straight after signing; staff download
+it from the program page (**Download signed PDF**). Either way the PDF is made
+in the browser from the stored text — no library, nothing sent anywhere.
+
+As with everything else a speaker can reach, the only way in is a
+token-checked security-definer function, `speaker_sign_agreement()`. Anonymous
+visitors have no table access; staff can read signatures; nobody can edit or
+delete one from the app.
+
+## Notes
+
+Every program has a running **Notes** log, and every deliverable on it has its
+own (the **Notes** button on its row under Deadlines). Each note is stamped by
+the database with the signed-in person and the time, so it cannot be posted
+under someone else's name. It is a log: nobody can reword a note, and you can
+delete only your own. The dashboard's expanded program row shows the latest
+note on each deliverable and on the program. Like suggestion comments, notes
+are not copied into the change history — the note already says who and when.
+
+## Featured speaker cards
+
+**Featured card**, beside each speaker on a program page, makes a 1080 × 1080
+image for social posts in one click: the headshot in a circle, name, title,
+firm, the program title, its date and time, and the NACBA logo, on NACBA navy.
+It downloads as a PNG and a caption is copied to the clipboard at the same
+time. With no usable headshot on file, initials stand in and the message says
+so. Everything is drawn in the browser from what is already on file.
+
 ## Uploads
 
 Speakers send materials from their packet page. Files are held in Postgres
@@ -198,9 +403,19 @@ Edge Function to mint signed upload URLs, which needs deploy access this project
 does not have. A 10 MB per-file cap keeps the database well inside the free tier.
 If volume ever justifies it, the table is the migration source.
 
-Uploading does **not** mark a deliverable received. The speaker's page shows "you
-sent this"; staff tick the box after reviewing. Those are different facts and the
-system keeps them apart.
+**Uploading marks a deliverable received.** This changed in November 2026; it
+used to be that staff ticked the box after reviewing. Now a file arriving from
+the packet page ticks the matching box itself (a trigger on `speaker_uploads`),
+and a headshot or bio arriving on the speaker's profile ticks it on every
+booking that has not happened yet. Received items leave **Needs attention**.
+Reviewing is kept as a separate, optional **Reviewed** tick for staff, stamped
+with who and when. `deliverables.received_via` records how a box was ticked —
+`upload`, `profile`, `signature` or `staff`. A file of kind "something else"
+proves nothing on its own and ticks nothing.
+
+Files that arrived before the change still count as received on screen, because
+the app reads the evidence as well as the box; the program page offers a
+one-click **Record them as received** to bring the database into line.
 
 Staff see arrivals under "What speakers have sent" on the program page and download
 one file at a time via `upload_bytes(id)`. List queries never carry the bytes.
@@ -214,7 +429,8 @@ need a click into each packet:
 | --- | --- | --- |
 | Short and full biography | `speakers.bio`, `speakers.bio_short` | ordinary select |
 | Headshot | `speakers.headshot` (`bytea`) | `speaker_headshot(speaker_id)` |
-| Files (agreement, outline, deck) | `speaker_uploads.data` | `upload_bytes(id)` |
+| Files (outline, deck, anything else) | `speaker_uploads.data` | `upload_bytes(id)` |
+| Signed agreement | `agreement_signatures` | select, then the PDF is built in the browser |
 
 The bio and the headshot hang off the **person**, not the booking, so a returning
 speaker is never asked twice — and a headshot fetched for one program is the same
@@ -225,11 +441,12 @@ otherwise be pulled down on every page load; `headshot_at` is the presence flag 
 costs nothing. The bytes come down one speaker at a time, only when asked for.
 
 **The panel** on the program page reads all three and shows them per speaker, with
-what arrived, when, and whether anyone ticked the box for it. Two states are worth
+what arrived, when, and whether anyone has reviewed it. Two states are worth
 knowing:
 
-- **unticked** — it is in the portal and nobody has marked it received. The §2.1
-  grid shows a small ▸ beside the same box.
+- **sent before receipts were automatic** — it is in the portal from before the
+  November 2026 change and its box was never ticked. It counts as received; the
+  §2.1 grid shows a small ▸ beside the box until someone records it.
 - **ticked — nothing in the portal** — the box is ticked but nothing was ever sent
   here. Usually it came by email. Not an error; just not something this app can show
   you.
@@ -252,7 +469,9 @@ re-encoded on the way in or out, so it is as high-resolution as what they upload
 **The season inbox** lists everything that has arrived since you last cleared it,
 newest first, with the same buttons. "Mark all as seen" is per person and kept in
 your browser, not the database: it is one coordinator's reading position, and
-writing it to the database would mean a write on every page view.
+writing it to the database would mean a write on every page view. Opening a
+program's page also counts as having seen its submissions, so that program drops
+out of the count; the NEW badges stay on its page for the rest of that visit.
 
 ### Email alerts are not built, and why
 

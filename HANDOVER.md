@@ -71,7 +71,7 @@ schema and the rebuild is mechanical:
 
     supabase login
     supabase link --project-ref <NACBA's new project ref>
-    supabase db push          # applies all 24 migrations
+    supabase db push          # applies every migration in supabase/migrations
 
 Then move the data. The Supabase Table Editor exports any table as CSV and
 imports one back; do the tables in this order so foreign keys resolve:
@@ -79,7 +79,8 @@ imports one back; do the tables in this order so foreign keys resolve:
     categories, speakers, programs, program_speakers, deliverables,
     tasks, program_categories, speaker_categories, speaker_links,
     speaker_uploads, program_ideas, idea_categories, program_metrics,
-    run_sheet_items, allowed_emails, change_log
+    run_sheet_items, allowed_emails, change_log,
+    role_defaults, deliverable_types, agreement_signatures, notes
 
 Finally, change the two constants at the top of `index.html`,
 `speaker.html` and `agreement.html`:
@@ -116,7 +117,7 @@ After transferring:
 - Open Speakers: the roster and each speaker's program history.
 - Preview a packet, then check the speaker's "opened" count did **not**
   increase — staff previews are meant not to count.
-- Run the test suite: `node test/smoke.js`, and the other five in `test/`.
+- Run the test suite: `node test/all.js` (see `test/README.md`).
 
 ---
 
