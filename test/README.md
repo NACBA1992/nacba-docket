@@ -244,3 +244,13 @@ build reverses, so that assertion now pins the new behaviour instead.
 The harness's `getElementById` returns the element the page actually
 rendered with that id, attributes included, so a handler reading
 `data-ids` off its own button is tested the way the browser runs it.
+
+    node test/rostertable.js
+
+1.4, the roster table. Search was "broken" because typing re-rendered the
+page and discarded the box being typed in, so the test types, runs the
+re-render, and asserts the new box has focus back. It also pins the
+pre-existing data loss this item fixed: the roster query never loaded
+address, headshot location or bio location, so saving the roster's edit
+form wrote blanks over them. The save payload is read back to prove the
+values on file survive.

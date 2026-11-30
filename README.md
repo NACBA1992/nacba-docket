@@ -99,6 +99,15 @@ ever one is read out.
 programs start near the top of the screen. Open it for the program-by-program list.
 That choice is remembered too.
 
+## The speaker roster
+
+**Speakers** opens on a table: name, email, how many programs, whether a
+headshot and a bio are on file, and the vendor flag. Click a column header to
+sort by it, again to reverse. Search matches every word you type anywhere in
+the name, firm or email, in any order, so "jenny doling" finds "Jenny L.
+Doling, Esq.". The cards are still there behind the **Table / Cards** toggle,
+remembered per browser like the season's Cards / Calendar.
+
 ## Suggestions, and commenting on them
 
 The **Suggestions** tab is both the suggestion box and the build plan: anyone on

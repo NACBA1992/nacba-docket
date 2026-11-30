@@ -220,3 +220,21 @@ end $$;
 drop trigger if exists trg_receive_from_profile on speakers;
 create trigger trg_receive_from_profile after update on speakers
   for each row execute function public.receive_from_profile();
+
+
+-- ============================================================
+--  1.4 / 3.5  The vendor flag on a person
+--  The roster table (1.4) shows it; the Vendors list (3.5) is built on it.
+--  Deliberately narrow: a flag and a short note on the speaker record,
+--  not a contact system. programs.kind = 'vendor' already marks a
+--  sponsored program; this marks the PERSON, so the Bonanza Week vendors
+--  can be listed whether or not they have presented yet.
+-- ============================================================
+
+alter table speakers add column if not exists is_vendor   boolean not null default false;
+alter table speakers add column if not exists vendor_note text    not null default '';
+
+comment on column speakers.is_vendor is
+  'This person is a vendor contact (for example a Bonanza Week vendor), not only a speaker.';
+comment on column speakers.vendor_note is
+  'Short staff note: company, product, which Bonanza Week, anything worth knowing.';

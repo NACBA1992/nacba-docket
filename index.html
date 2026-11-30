@@ -432,6 +432,21 @@
   table.pk td{padding:.5rem .4rem;border-bottom:1px solid var(--rule);text-align:center}
   table.pk td.n{text-align:left;padding-left:0;font-size:.9rem}
 
+  /* ---- the roster table ---- */
+  .rt-bar{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;margin:0 0 1rem}
+  table.rt{min-width:38rem}
+  table.rt th{padding-right:.5rem}
+  .rt-sort{background:none;border:none;padding:0;font:inherit;font-size:.76rem;font-weight:600;
+    color:var(--faint);cursor:pointer;white-space:nowrap}
+  .rt-sort:hover{color:var(--accent)}
+  th[aria-sort="ascending"] .rt-sort,th[aria-sort="descending"] .rt-sort{color:var(--accent)}
+  .rt-n{text-align:center;white-space:nowrap}
+  .rt-open{background:none;border:none;padding:0;font:inherit;font-weight:600;color:var(--ink);
+    text-align:left;cursor:pointer}
+  .rt-open:hover{color:var(--accent);text-decoration:underline}
+  .rt-email{font-size:.85rem;color:var(--muted);word-break:break-all}
+  .rt-yes{color:var(--ok);font-weight:700}
+  .rt-no{color:var(--faint)}
   /* ---- history ---- */
   .hist{display:flex;flex-direction:column}
   .hist-item{display:grid;grid-template-columns:6.5rem 1fr;gap:.2rem .9rem;padding:.55rem 0;
@@ -671,6 +686,7 @@ let alertsOpen = pref("alertsOpen","0")==="1";
 let layout     = pref("layout","cards")==="calendar" ? "calendar" : "cards";
 let calSpan    = pref("calSpan","month")==="quarter" ? "quarter" : "month";
 let calAnchor  = null;      /* null = the month we are in */
+let rosterLayout = pref("rosterLayout","table")==="cards" ? "cards" : "table";
 const app = document.getElementById("app");
 
 /* ================= sign in ================= */
@@ -698,7 +714,7 @@ function renderGate(msg, kind) {
 /* ================= data ================= */
 async function loadData() {
   const [pRes, sRes, lRes, uRes, cRes, pcRes, scRes, tRes, iRes, icRes, mRes, ppRes, sgRes,
-         sgcRes, bRes, plRes, dxRes] = await Promise.all([
+         sgcRes, bRes, plRes, dxRes, vRes] = await Promise.all([
     sb.from("programs").select(`id, slug, event_date, title, description, note, kind,
       archived, venue, location, store_url, recording_url,
       program_speakers ( id, topic, confirmation, sort_order,
@@ -708,7 +724,10 @@ async function loadData() {
       tasks ( id, offset_days, seq, task, owner_role, source_ref, is_gate, gate_key, done, done_by,
               assignee_email, assignee_set )`)
       .order("event_date"),
-    sb.from("speakers").select("id, full_name, preferred_title, firm, email, phone, pronunciation, speaker_type, notes, name_audio_at").order("full_name"),
+    /* address, headshot_location and bio_location are here because the
+       roster's own edit form writes them back: without them it saved blanks
+       over whatever was on file. */
+    sb.from("speakers").select("id, full_name, preferred_title, firm, email, phone, address, pronunciation, speaker_type, notes, name_audio_at, headshot_location, bio_location").order("full_name"),
     sb.from("speaker_links")
       .select("program_speaker_id, token, open_count, last_opened_at, revoked"),
     sb.from("speaker_uploads")
@@ -740,7 +759,9 @@ async function loadData() {
     sb.from("programs").select("id, start_time, duration_minutes"),
     /* Likewise the deliverable columns this build adds (1.3: how it arrived,
        and the reviewed tick). Without them every box reads as before. */
-    sb.from("deliverables").select("id, received_via, reviewed, reviewed_by, reviewed_at")
+    sb.from("deliverables").select("id, received_via, reviewed, reviewed_by, reviewed_at"),
+    /* 1.4 / 3.5: the vendor flag, likewise on its own. */
+    sb.from("speakers").select("id, is_vendor, vendor_note")
   ]);
   if (pRes.error) throw pRes.error;
   programs = (pRes.data||[]).map(p => ({ ...p,
@@ -755,6 +776,10 @@ async function loadData() {
   programs.forEach(p => p.program_speakers.forEach(ps => (ps.deliverables||[]).forEach(d => {
     if (dx[d.id]) Object.assign(d, dx[d.id]); })));
   roster = sRes.data || [];
+  const vend = {};
+  (vRes && !vRes.error ? (vRes.data||[]) : []).forEach(r => { vend[r.id] = r; });
+  roster.forEach(r => { r.is_vendor = !!(vend[r.id] && vend[r.id].is_vendor);
+                        r.vendor_note = (vend[r.id] && vend[r.id].vendor_note) || ""; });
   // 04 / 05 may not have been run yet — degrade quietly rather than error
   links = {};
   (lRes.error ? [] : (lRes.data||[])).forEach(l => { links[l.program_speaker_id] = l; });
@@ -1793,14 +1818,33 @@ function historyFor(speakerId){
     .sort((a,b) => (a.p.event_date < b.p.event_date ? 1 : -1));
 }
 
+/* Search that forgives how a name is written: every word typed has to be
+   somewhere in the name, firm or email, in any order, ignoring case and
+   punctuation. So "jenny doling" finds "Jenny L. Doling, Esq." — which a
+   plain substring match did not. */
+const fold = t => String(t||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"")
+  .replace(/[^a-z0-9@.]+/g," ").trim();
+function rosterMatches(s, q){
+  const words = fold(q).split(" ").filter(Boolean);
+  if (!words.length) return true;
+  const hay = " " + fold([s.full_name, s.firm, s.email].join(" ")) + " ";
+  return words.every(w => hay.includes(w));
+}
+
+const ROSTER_COLS = [
+  { id:"name",     label:"Name",     val:s => fold(s.full_name) },
+  { id:"email",    label:"Email",    val:s => fold(s.email) },
+  { id:"programs", label:"Programs", val:s => historyFor(s.id).length, num:true },
+  { id:"headshot", label:"Headshot", val:s => bios[s.id]?.headshot_at ? 1 : 0, num:true },
+  { id:"bio",      label:"Bio",      val:s => (bios[s.id]?.bio||bios[s.id]?.bio_short) ? 1 : 0, num:true },
+  { id:"vendor",   label:"Vendor",   val:s => s.is_vendor ? 1 : 0, num:true }
+];
+
 function renderRoster(){
-  const q = (view.q || "").toLowerCase();
   const list = roster.filter(s => {
     if (view.cat && !(spkCats[s.id]||[]).includes(view.cat)) return false;
     if (view.stype && s.speaker_type !== view.stype) return false;
-    if (!q) return true;
-    return [s.full_name, s.firm, s.email].filter(Boolean)
-      .some(v => v.toLowerCase().includes(q));
+    return rosterMatches(s, view.q);
   });
 
   const catFilter = categories.map(c =>
@@ -1812,33 +1856,79 @@ function renderRoster(){
   const clear = (view.cat||view.stype||view.q)
     ? '<button class="chip-t" data-rclear="1">Clear filters</button>' : "";
 
-  const rows = list.length ? list.map(s => {
-    const hist = historyFor(s.id);
-    const last = hist[0];
-    const tags = (spkCats[s.id]||[]).map(id =>
-      '<span class="cat-tag">'+esc(catName(id))+"</span>").join("");
-    const meta = [typeLabel(s.speaker_type), s.firm, s.email].filter(Boolean).join(" · ");
-    return '<button class="card" data-speaker="'+s.id+'" style="gap:.5rem">' +
-      '<div class="card-top"><span class="sp-name">'+esc(s.full_name)+
-      (s.name_audio_at ? ' <span class="cat-tag">▸ name</span>' : "")+"</span>" +
-      '<span class="card-days">'+hist.length+(hist.length===1?" program":" programs")+"</span></div>" +
-      (meta ? '<div class="sp-meta">'+esc(meta)+"</div>" : "") +
-      (tags ? '<div class="cat-tags">'+tags+"</div>" : "") +
-      (last ? '<div class="card-foot"><span>Last: '+esc(FMT_CARD.format(parseISO(last.p.event_date)))+
-        " · "+esc(last.p.title.slice(0,44))+(last.p.title.length>44?"…":"")+"</span></div>"
-        : '<div class="card-foot"><span>No programs yet</span></div>') +
-      "</button>";
-  }).join("") : '<p class="empty-note">Nobody matches those filters.</p>';
+  const tagsOf = s => (spkCats[s.id]||[]).map(id =>
+    '<span class="cat-tag">'+esc(catName(id))+"</span>").join("");
+
+  let body;
+  if (rosterLayout === "cards") {
+    body = list.length ? '<div class="grid">' + list.map(s => {
+      const hist = historyFor(s.id);
+      const last = hist[0];
+      const tags = tagsOf(s);
+      const meta = [typeLabel(s.speaker_type), s.firm, s.email].filter(Boolean).join(" · ");
+      return '<button class="card" data-speaker="'+s.id+'" style="gap:.5rem">' +
+        '<div class="card-top"><span class="sp-name">'+esc(s.full_name)+
+        (s.name_audio_at ? ' <span class="cat-tag">▸ name</span>' : "")+"</span>" +
+        '<span class="card-days">'+hist.length+(hist.length===1?" program":" programs")+"</span></div>" +
+        (meta ? '<div class="sp-meta">'+esc(meta)+"</div>" : "") +
+        (tags ? '<div class="cat-tags">'+tags+"</div>" : "") +
+        (last ? '<div class="card-foot"><span>Last: '+esc(FMT_CARD.format(parseISO(last.p.event_date)))+
+          " · "+esc(last.p.title.slice(0,44))+(last.p.title.length>44?"…":"")+"</span></div>"
+          : '<div class="card-foot"><span>No programs yet</span></div>') +
+        "</button>";
+    }).join("") + "</div>" : '<p class="empty-note">Nobody matches those filters.</p>';
+  } else {
+    /* The table. Sorted by whichever header was clicked last, then by name
+       so ties read in a stable order. */
+    const col = ROSTER_COLS.find(c => c.id === view.rsort) || ROSTER_COLS[0];
+    const dir = view.rdir === "desc" ? -1 : 1;
+    const rows = list.slice().sort((a,b) => {
+      const x = col.val(a), y = col.val(b);
+      const c = x < y ? -1 : x > y ? 1 : 0;
+      return c ? c*dir : (fold(a.full_name) < fold(b.full_name) ? -1 : 1);
+    });
+    const yes = (on, label) => on
+      ? '<span class="rt-yes" aria-label="'+esc(label)+' on file">✓</span>'
+      : '<span class="rt-no" aria-label="no '+esc(label)+'">—</span>';
+    const th = c => '<th scope="col"'+(c.num?' class="rt-n"':"")+
+      ' aria-sort="'+(col.id===c.id ? (dir>0?"ascending":"descending") : "none")+'">'+
+      '<button class="rt-sort" data-rsort="'+c.id+'">'+esc(c.label)+
+      (col.id===c.id ? (dir>0?" ▲":" ▼") : "")+"</button></th>";
+    body = list.length
+      ? '<div class="dk-scroll"><table class="dk rt"><thead><tr>'+ROSTER_COLS.map(th).join("")+
+        "</tr></thead><tbody>"+rows.map(s => {
+          const n = historyFor(s.id).length, b = bios[s.id] || {};
+          const tags = tagsOf(s);
+          return '<tr><td class="rt-name"><button class="rt-open" data-speaker="'+s.id+'">'+
+              esc(s.full_name)+"</button>"+
+              (s.name_audio_at ? ' <span class="cat-tag">▸ name</span>' : "")+
+              ((s.firm||s.speaker_type) ? '<div class="sp-meta">'+
+                esc([typeLabel(s.speaker_type), s.firm].filter(Boolean).join(" · "))+"</div>" : "")+
+              (tags ? '<div class="cat-tags">'+tags+"</div>" : "")+"</td>"+
+            '<td class="rt-email">'+(s.email ? esc(s.email) : '<span class="rt-no">—</span>')+"</td>"+
+            '<td class="rt-n">'+n+(n===1?" program":" programs")+"</td>"+
+            '<td class="rt-n">'+yes(!!b.headshot_at,"headshot")+"</td>"+
+            '<td class="rt-n">'+yes(!!((b.bio||"").trim()||(b.bio_short||"").trim()),"bio")+"</td>"+
+            '<td class="rt-n">'+(s.is_vendor ? '<span class="cat-tag">Vendor</span>' : '<span class="rt-no">—</span>')+"</td></tr>";
+        }).join("")+"</tbody></table></div>"
+      : '<p class="empty-note">Nobody matches those filters.</p>';
+  }
+
+  const lay = (id,label) => '<button class="seg-b'+(rosterLayout===id?" is-on":"")+
+    '" data-rlayout="'+id+'" aria-pressed="'+(rosterLayout===id)+'">'+label+"</button>";
 
   return chrome(
     '<button class="back" data-back>← All programs</button>' +
     '<h2 style="font-size:1.4rem;margin:0 0 .3rem">Speakers</h2>' +
     '<p class="sub" style="color:var(--muted);margin:0 0 1.1rem">' + roster.length +
-      " on the roster. Filter by what they cover or what they are.</p>" +
-    '<div class="form" style="margin-bottom:1rem"><input type="text" id="r-q" ' +
-      'placeholder="Search name, firm, or email" value="'+esc(view.q||"")+'" ' +
-      'style="font:inherit;font-size:.95rem;padding:.5rem .65rem;border:1px solid var(--rule-strong);' +
-      'border-radius:3px;background:var(--surface-2);color:var(--ink);max-width:26rem"></div>' +
+      " on the roster" + (list.length !== roster.length ? ", " + list.length + " shown" : "") +
+      ". Filter by what they cover or what they are.</p>" +
+    '<div class="rt-bar"><div class="form" style="flex:1;min-width:14rem"><input type="search" id="r-q" ' +
+      'placeholder="Search name, firm, or email" aria-label="Search speakers" value="'+esc(view.q||"")+'" ' +
+      'autocomplete="off" style="font:inherit;font-size:.95rem;padding:.5rem .65rem;border:1px solid var(--rule-strong);' +
+      'border-radius:3px;background:var(--surface-2);color:var(--ink);max-width:26rem;width:100%"></div>' +
+      '<div class="seg" role="group" aria-label="How to show the roster">'+lay("table","Table")+lay("cards","Cards")+"</div>"+
+      '</div>' +
     '<div class="cat-filter">'+catFilter+"</div>" +
     '<div class="cat-filter">'+typeFilter+clear+"</div>" +
     '<div class="form" style="margin:0 0 1.25rem;flex-direction:row;gap:.5rem;align-items:flex-end;flex-wrap:wrap">' +
@@ -1847,7 +1937,7 @@ function renderRoster(){
     'style="font:inherit;font-size:.95rem;padding:.5rem .65rem;border:1px solid var(--rule-strong);' +
     'border-radius:3px;background:var(--surface-2);color:var(--ink);width:100%"></div>' +
     '<button class="btn" id="rs-add">Add</button></div>' +
-    '<div class="grid">'+rows+"</div>");
+    body);
 }
 
 function renderSpeaker(){
@@ -3077,10 +3167,26 @@ function wire(){
            edit:false, editSpeaker:null, creating:false };
     render(); window.scrollTo(0,0);
   });
+  /* Search re-renders the list. It used to throw away the box it was typed
+     into, so after the first letter focus was gone and the next keystrokes
+     went nowhere — which is why search looked broken. The new box gets the
+     focus and the caret back. */
   document.getElementById("r-q")?.addEventListener("input", e=>{
     view.q = e.target.value;
-    clearTimeout(window.__q); window.__q = setTimeout(()=>render(), 200);
+    const pos = e.target.selectionStart ?? view.q.length;
+    clearTimeout(window.__q); window.__q = setTimeout(()=>{
+      render();
+      const box = document.getElementById("r-q");
+      if (box) { box.focus(); try { box.setSelectionRange(pos, pos); } catch (err) {} }
+    }, 200);
   });
+  on("[data-rlayout]","click",el=>{
+    rosterLayout = el.getAttribute("data-rlayout")==="cards" ? "cards" : "table";
+    setPref("rosterLayout", rosterLayout); render(); });
+  on("[data-rsort]","click",el=>{
+    const c = el.getAttribute("data-rsort");
+    view = { ...view, rsort:c, rdir: (view.rsort===c && view.rdir!=="desc") ? "desc" : "asc" };
+    render(); });
   document.getElementById("team-btn")?.addEventListener("click", ()=>{
     view={ name:"season", tab:"team", id:null, edit:false, editSpeaker:null,
            creating:false, cat:view.cat };
