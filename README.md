@@ -338,6 +338,30 @@ whether it has been opened and how often. Setting `revoked = true` on a row in
 `templates/` holds the six packet documents. They are blank templates containing no
 speaker data, which is why they can live in a public repository.
 
+## Signing the agreement
+
+The speaker signs `agreement.html` on screen: they type their full legal name,
+tick **I agree**, and press **Sign**. The database stamps the time. That
+replaces printing, signing, scanning and uploading. The agreement's wording is
+unchanged — `test/agreement.js` renders the page from before the change and
+compares every section word for word.
+
+A signature is per speaker per program and never carried over. It is stored
+in `agreement_signatures` with the exact text the speaker was shown and its
+SHA-256, so the signed copy is the document that was agreed to even if the
+page's wording changes later. Signing again (say after the date moves) adds a
+row; the latest counts and the earlier ones stay. Signing ticks that program's
+agreement as received (`received_via = 'signature'`).
+
+The speaker can download a signed PDF straight after signing; staff download
+it from the program page (**Download signed PDF**). Either way the PDF is made
+in the browser from the stored text — no library, nothing sent anywhere.
+
+As with everything else a speaker can reach, the only way in is a
+token-checked security-definer function, `speaker_sign_agreement()`. Anonymous
+visitors have no table access; staff can read signatures; nobody can edit or
+delete one from the app.
+
 ## Uploads
 
 Speakers send materials from their packet page. Files are held in Postgres
@@ -376,7 +400,8 @@ need a click into each packet:
 | --- | --- | --- |
 | Short and full biography | `speakers.bio`, `speakers.bio_short` | ordinary select |
 | Headshot | `speakers.headshot` (`bytea`) | `speaker_headshot(speaker_id)` |
-| Files (agreement, outline, deck) | `speaker_uploads.data` | `upload_bytes(id)` |
+| Files (outline, deck, anything else) | `speaker_uploads.data` | `upload_bytes(id)` |
+| Signed agreement | `agreement_signatures` | select, then the PDF is built in the browser |
 
 The bio and the headshot hang off the **person**, not the booking, so a returning
 speaker is never asked twice — and a headshot fetched for one program is the same

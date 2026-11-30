@@ -381,3 +381,20 @@ when it fills between preview and copy), and running it twice copies
 nothing. Writing those checks caught a real bug first: a plpgsql variable
 named `id` collided with the `id` column, and the copy would have failed on
 its first use.
+
+    node test/signatures.js
+
+3.4, the signed agreement. `agreement.js` holds the strongest check: it
+renders `agreement.html` from the commit before this build (in a child
+process, `test/lib/old-agreement.js`, since the harness runs one page per
+process) and compares every section word for word, for both the standard
+and the vendor agreement, so "keep the agreement text as it is" is proved
+rather than promised. It then drives the signature — no name or no tick
+sends nothing; a proper one sends the tidied name, the tick, the
+exceptions and exactly the text shown — and reads the PDF back.
+`signatures.js` covers the staff side and checks the PDF's cross-reference
+table byte offsets, which a viewer like Acrobat refuses if they are off.
+`migrations.js` signs through the token for real: the SHA-256 matches
+Node's, the agreement ticks for that program only, anonymous visitors can
+neither read nor forge a signature, and staff can read but not edit or
+delete one.

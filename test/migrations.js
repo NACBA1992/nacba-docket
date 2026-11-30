@@ -368,6 +368,39 @@ try {
      one(`select encode(headshot,'hex') from speakers where id='00000000-0000-0000-0000-00000000cc02'`)==='00');
   ok('the copy is in the change history', one(`select count(*) from change_log where record_id='00000000-0000-0000-0000-00000000cc01' and field in ('headshot_at','bio')`)==='2');
 
+  /* ---------------- 3.4 signing the agreement ---------------- */
+  console.log('\n3.4 signing the agreement on screen:');
+  const TEXT='NACBA Speaker Agreement. '+'I grant NACBA permission to record and resell the session. '.repeat(10);
+  const sign=(tok,name,agree)=>one(`select speaker_sign_agreement('${tok}','${name}',${agree},'none','${TEXT}','test')`,'anon');
+  ok('refused without "I agree"', /I agree/.test(sign('tok_aaaaaaaaaaaaaaaaaaaaaaaa','Pat Q. Example','false')));
+  ok('refused without a name', /legal name/.test(sign('tok_aaaaaaaaaaaaaaaaaaaaaaaa',' ','true')));
+  ok('refused with half an agreement', /did not load completely/.test(
+     one(`select speaker_sign_agreement('tok_aaaaaaaaaaaaaaaaaaaaaaaa','Pat Q. Example',true,'','too short','')`,'anon')));
+  q(`update speaker_links set revoked=true where token='tok_bbbbbbbbbbbbbbbbbbbbbbbb'`);
+  ok('refused on a revoked link', /no longer active/.test(sign('tok_bbbbbbbbbbbbbbbbbbbbbbbb','Co Panelist','true')));
+  q(`update speaker_links set revoked=false where token='tok_bbbbbbbbbbbbbbbbbbbbbbbb'`);
+  ok('the agreement is not ticked by any of those', one(`select received from deliverables where program_speaker_id='00000000-0000-0000-0000-0000000000c1' and item='agreement'`)==='f');
+  const sg=JSON.parse(sign('tok_aaaaaaaaaaaaaaaaaaaaaaaa','  Pat   Q. Example ','true'));
+  ok('a proper signature is accepted, with the name tidied', sg.ok===true && sg.legal_name==='Pat Q. Example', JSON.stringify(sg));
+  ok('stamped with the time by the database', one(`select signed_at > now() - interval '1 minute' from agreement_signatures where legal_name='Pat Q. Example'`)==='t');
+  ok('and the SHA-256 of exactly the text signed',
+     sg.sha256===require('crypto').createHash('sha256').update(TEXT,'utf8').digest('hex'));
+  ok('the text is stored with it, for the PDF', one(`select agreement_text from agreement_signatures where legal_name='Pat Q. Example'`)===TEXT.trim());
+  ok('it marks that program\'s agreement received, by signature',
+     one(`select received||'|'||received_via from deliverables where program_speaker_id='00000000-0000-0000-0000-0000000000c1' and item='agreement'`)==='true|signature');
+  ok('and only that program\'s: the same speaker elsewhere is untouched',
+     one(`select received from deliverables where program_speaker_id='00000000-0000-0000-0000-00000000bb02' and item='agreement'`)==='f');
+  ok('the packet shows the signature back', JSON.parse(one(`select speaker_packet('tok_aaaaaaaaaaaaaaaaaaaaaaaa')->'signature'`,'anon')).legal_name==='Pat Q. Example');
+  ok('anonymous visitors cannot read signatures', one(`select count(*) from agreement_signatures`,'anon')==='0');
+  ok('nor insert one directly', /violates row-level security|permission denied/.test(
+     one(`insert into agreement_signatures (program_speaker_id, legal_name, agreed, agreement_text, agreement_sha256) values ('00000000-0000-0000-0000-0000000000c1','Forged',true,'x','x')`,'anon')));
+  ok('staff can read them', one(`select count(*) from agreement_signatures`,'staff')==='1');
+  ok('but nobody can edit one', one(`update agreement_signatures set legal_name='Changed' returning 1`,'staff')==='');
+  ok('or delete one', one(`delete from agreement_signatures returning 1`,'staff')==='' &&
+     one(`select count(*) from agreement_signatures`)==='1');
+  sign('tok_aaaaaaaaaaaaaaaaaaaaaaaa','Pat Q. Example','true');
+  ok('signing again adds a row and keeps the first', one(`select count(*) from agreement_signatures`)==='2');
+
   /* checks for later items are added below this line, one block per item */
 } finally {
   if(!process.env.PGTEST_KEEP) cleanup();

@@ -315,8 +315,9 @@ function timeRange(p, shift){
 
 /* The speaker-facing slice of the docket. Offsets match db/01_schema.sql. */
 const MILESTONES = [
-  { off:-35, name:"Signed Speaker Agreement",  items:["agreement"], up:"other",
-    href:"agreement.html", tplLabel:"Open your agreement",
+  /* Signed on screen since November 2026, so there is nothing to upload. */
+  { off:-35, name:"Signed Speaker Agreement",  items:["agreement"],
+    href:"agreement.html", tplLabel:"Read and sign your agreement",
     note:"Needed before NACBA can publish any marketing for the program.",
     detail:
       "<p>Two commitments in the agreement shape your materials, so they are worth " +
@@ -419,7 +420,7 @@ const UPLOAD_KINDS = [
   { id:"headshot",   label:"Headshot" },
   { id:"outline",    label:"Written materials / outline" },
   { id:"powerpoint", label:"PowerPoint" },
-  { id:"other",      label:"Signed agreement or something else" }
+  { id:"other",      label:"Something else" }
 ];
 const MAX_BYTES = 10 * 1024 * 1024;
 const kb = n => n >= 1048576 ? (n/1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n/1024)) + " KB";
@@ -465,6 +466,7 @@ function render(d) {
          nothing on its own, such as "something else". */
       const badge = m.items.length
         ? (nn ? '<span class="status st-ok">not needed</span>'
+          : (m.items[0] === "agreement" && d.signature) ? '<span class="status st-ok">signed</span>'
           : done ? '<span class="status st-ok">' + (byCo ? "received from a co-panelist" : "received") + "</span>"
           : sent ? '<span class="status st-ok">received \u2014 thank you</span>'
                  : '<span class="status st-wait">awaiting</span>')

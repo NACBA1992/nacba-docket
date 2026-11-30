@@ -76,6 +76,11 @@ begin
       'start_time', to_char(p.start_time, 'HH24:MI'),
       'duration_minutes', p.duration_minutes),
     'topic', ps.topic, 'confirmation', ps.confirmation,
+    -- added in this build (3.4): the latest on-screen signature, if any
+    'signature', (select jsonb_build_object('legal_name', a.legal_name, 'signed_at', a.signed_at,
+                                            'sha256', a.agreement_sha256, 'exceptions', a.exceptions)
+                    from agreement_signatures a where a.program_speaker_id = ps.id
+                   order by a.signed_at desc limit 1),
     'co_speakers', coalesce((
       select jsonb_agg(jsonb_build_object(
                'full_name', s2.full_name, 'preferred_title', s2.preferred_title,
@@ -958,3 +963,104 @@ end $$;
 
 revoke all on function public.import_profiles_apply(jsonb) from public, anon;
 grant execute on function public.import_profiles_apply(jsonb) to authenticated;
+
+
+-- ============================================================
+--  3.4  Signing the speaker agreement on screen
+--  Replaces print, sign, scan and upload. The speaker types their full
+--  legal name, ticks "I agree", and presses Sign; the time is stamped by
+--  the database. One signature per speaker per program — an agreement is
+--  never carried over to another program. Signing again (say after the
+--  date moves) adds a new row; the latest one is the one that counts, and
+--  the earlier ones stay as the record.
+--
+--  What is stored is what was shown: the agreement text exactly as the
+--  speaker's page rendered it, with its SHA-256, so the PDF staff download
+--  later is the document that was agreed to, even if the wording on the
+--  page changes afterwards.
+--
+--  Anonymous visitors get no table access. Their only way in is
+--  speaker_sign_agreement(), which checks the packet token like every
+--  other speaker function. Staff can read signatures; nobody can edit or
+--  delete one from the app (no write policy at all).
+-- ============================================================
+
+create table if not exists agreement_signatures (
+  id                 uuid primary key default gen_random_uuid(),
+  program_speaker_id uuid not null references program_speakers(id) on delete cascade,
+  legal_name         text not null check (length(btrim(legal_name)) between 2 and 200),
+  agreed             boolean not null check (agreed),
+  exceptions         text not null default '',
+  agreement_text     text not null,
+  agreement_sha256   text not null,
+  speaker_name       text not null default '',
+  speaker_email      text not null default '',
+  program_title      text not null default '',
+  event_date         date,
+  user_agent         text not null default '',
+  signed_at          timestamptz not null default now()
+);
+
+create index if not exists agreement_signatures_ps_idx
+  on agreement_signatures (program_speaker_id, signed_at desc);
+
+alter table agreement_signatures enable row level security;
+drop policy if exists agreement_signatures_read on agreement_signatures;
+create policy agreement_signatures_read on agreement_signatures
+  for select to authenticated using (public.is_allowed());
+-- deliberately no insert / update / delete policy
+
+create or replace function public.speaker_sign_agreement(
+  tok          text,
+  p_legal_name text,
+  p_agree      boolean,
+  p_exceptions text,
+  p_text       text,
+  p_user_agent text
+)
+returns jsonb
+language plpgsql security definer volatile set search_path = public
+as $$
+declare
+  bid uuid := public.booking_from_token(tok);
+  ps program_speakers%rowtype; s speakers%rowtype; p programs%rowtype;
+  v_name text := btrim(regexp_replace(coalesce(p_legal_name, ''), '\s+', ' ', 'g'));
+  v_hash text; v_at timestamptz;
+begin
+  if bid is null then
+    return jsonb_build_object('ok', false, 'error', 'This link is no longer active.');
+  end if;
+  if length(v_name) < 2 or length(v_name) > 200 then
+    return jsonb_build_object('ok', false, 'error', 'Type your full legal name to sign.');
+  end if;
+  if not coalesce(p_agree, false) then
+    return jsonb_build_object('ok', false, 'error', 'Tick "I agree" to sign.');
+  end if;
+  if length(coalesce(p_text, '')) < 200 or length(p_text) > 200000 then
+    return jsonb_build_object('ok', false, 'error', 'The agreement did not load completely. Please reload the page and sign again.');
+  end if;
+  if length(coalesce(p_exceptions, '')) > 5000 then
+    return jsonb_build_object('ok', false, 'error', 'The exceptions note is too long. Please shorten it.');
+  end if;
+
+  select * into ps from program_speakers where id = bid;
+  select * into s  from speakers where id = ps.speaker_id;
+  select * into p  from programs where id = ps.program_id;
+  v_hash := encode(sha256(convert_to(p_text, 'UTF8')), 'hex');
+
+  insert into agreement_signatures (program_speaker_id, legal_name, agreed, exceptions,
+      agreement_text, agreement_sha256, speaker_name, speaker_email, program_title,
+      event_date, user_agent)
+  values (bid, v_name, true, btrim(coalesce(p_exceptions, '')), p_text, v_hash,
+      s.full_name, s.email, p.title, p.event_date, left(coalesce(p_user_agent, ''), 300))
+  returning signed_at into v_at;
+
+  update deliverables
+     set received = true, received_on = current_date, received_via = 'signature'
+   where program_speaker_id = bid and item = 'agreement' and not received;
+
+  return jsonb_build_object('ok', true, 'signed_at', v_at, 'legal_name', v_name, 'sha256', v_hash);
+end $$;
+
+revoke all on function public.speaker_sign_agreement(text,text,boolean,text,text,text) from public;
+grant execute on function public.speaker_sign_agreement(text,text,boolean,text,text,text) to anon, authenticated;

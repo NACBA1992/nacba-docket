@@ -20,7 +20,7 @@ const fs=require('fs'),path=require('path'),vm=require('vm');
 const ROOT=path.join(__dirname,'..','..');
 
 function moduleOf(file){
-  return fs.readFileSync(path.join(ROOT,file),'utf8')
+  return fs.readFileSync(path.isAbsolute(file)?file:path.join(ROOT,file),'utf8')
     .split('<script type="module">')[1].split('</script>')[0];
 }
 
@@ -143,7 +143,7 @@ function loadApp(){
 }
 
 function loadPage(file, tokVar){
-  installDom('https://docket.nacba.org/'+file+'?k='+'t'.repeat(24));
+  installDom('https://docket.nacba.org/'+path.basename(file)+'?k='+'t'.repeat(24));
   global.location.search='?k='+'t'.repeat(24);
   global.__sb=sb;
   let s=prep(moduleOf(file));

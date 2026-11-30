@@ -773,6 +773,116 @@ function lengthLabel(min){
 const clockOf = mins => { mins = ((mins % 1440) + 1440) % 1440;
   const h = Math.floor(mins/60), m = mins % 60;
   return { t: (h % 12 || 12) + ":" + String(m).padStart(2,"0"), ap: h < 12 ? "a.m." : "p.m." }; };
+/* ---- a signed copy as a PDF (3.4) ----
+   A small PDF writer, so no library has to be loaded and nothing leaves the
+   browser: Helvetica, wrapped to the page, paginated, with a footer carrying
+   the page number and the agreement's fingerprint. The same code is in
+   index.html (staff download) and agreement.html (the speaker's copy). */
+const PDF_WIDTHS = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,
+  556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,
+  667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,
+  611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,
+  556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+const PDF_WINANSI = { "‘":0x91, "’":0x92, "“":0x93, "”":0x94, "•":0x95,
+  "–":0x96, "—":0x97, "…":0x85, " ":0x20, "™":0x99, "€":0x80 };
+/* One character as a single WinAnsi byte, or "?" when it has none. */
+function pdfByte(ch){
+  if (PDF_WINANSI[ch] !== undefined) return String.fromCharCode(PDF_WINANSI[ch]);
+  const c = ch.charCodeAt(0);
+  if (c >= 32 && c < 127) return ch;
+  if (c >= 0xA1 && c <= 0xFF) return ch;
+  if (ch === "☐") return "[ ]";
+  if (ch === "☑" || ch === "✓") return "[x]";
+  return "?";
+}
+const pdfWidth = (t, size) => Array.from(t).reduce((w, ch) => {
+  const c = ch.charCodeAt(0); return w + (c >= 32 && c <= 126 ? PDF_WIDTHS[c-32] : 556); }, 0) * size / 1000;
+function pdfWrap(text, size, max){
+  const out = [];
+  String(text).split("\n").forEach(par => {
+    if (!par.trim()) { out.push(""); return; }
+    let line = "";
+    par.split(/\s+/).filter(Boolean).forEach(word => {
+      const tryLine = line ? line + " " + word : word;
+      if (pdfWidth(tryLine, size) <= max) { line = tryLine; return; }
+      if (line) out.push(line);
+      while (pdfWidth(word, size) > max) {          /* a word wider than the page */
+        let k = word.length; while (k > 1 && pdfWidth(word.slice(0,k), size) > max) k--;
+        out.push(word.slice(0,k)); word = word.slice(k);
+      }
+      line = word;
+    });
+    out.push(line);
+  });
+  return out;
+}
+/* blocks: [{ text, size, bold, gap }] -> Uint8Array of a complete PDF */
+function makePdf(blocks, footer){
+  const W = 612, Hh = 792, M = 56, maxW = W - 2*M;
+  const pages = [[]]; let y = Hh - M;
+  blocks.forEach(b => {
+    const size = b.size || 10, lead = size * 1.38;
+    y -= (b.gap || 0);
+    pdfWrap(b.text, size, maxW).forEach(line => {
+      if (y - lead < M + 24) { pages.push([]); y = Hh - M; }
+      y -= lead;
+      if (line) pages[pages.length-1].push({ x:M, y, size, bold:!!b.bold, line });
+    });
+  });
+  const esc = t => Array.from(t).map(pdfByte).join("").replace(/\\/g,"\\\\").replace(/\(/g,"\\(").replace(/\)/g,"\\)");
+  const objs = [];                 /* objs[n-1] is object n, as a binary string */
+  objs.push("<< /Type /Catalog /Pages 2 0 R >>");
+  objs.push(null);                 /* the page tree, filled in once the pages exist */
+  objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  const kids = [];
+  pages.forEach((pg, i) => {
+    let content = pg.map(t => "BT /" + (t.bold ? "F2" : "F1") + " " + t.size + " Tf " +
+      t.x.toFixed(2) + " " + t.y.toFixed(2) + " Td (" + esc(t.line) + ") Tj ET").join("\n");
+    const foot = (footer ? footer + "  ·  " : "") + "Page " + (i+1) + " of " + pages.length;
+    content += "\nBT /F1 7.5 Tf " + M + " " + (M - 18) + " Td (" + esc(foot) + ") Tj ET";
+    objs.push("<< /Length " + content.length + " >>\nstream\n" + content + "\nendstream");
+    const contentNo = objs.length;
+    objs.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + W + " " + Hh + "] " +
+      "/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents " + contentNo + " 0 R >>");
+    kids.push(objs.length + " 0 R");
+  });
+  objs[1] = "<< /Type /Pages /Kids [" + kids.join(" ") + "] /Count " + kids.length + " >>";
+  let out = "%PDF-1.4\n%âãÏÓ\n";
+  const offsets = [];
+  objs.forEach((o, i) => { offsets.push(out.length); out += (i+1) + " 0 obj\n" + o + "\nendobj\n"; });
+  const xref = out.length;
+  out += "xref\n0 " + (objs.length+1) + "\n0000000000 65535 f \n" +
+    offsets.map(n => String(n).padStart(10,"0") + " 00000 n \n").join("") +
+    "trailer\n<< /Size " + (objs.length+1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
+  const bytes = new Uint8Array(out.length);
+  for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 0xFF;
+  return bytes;
+}
+/* The signed copy: who, what, when, the agreement as it was shown, and how
+   it was signed. `sig` is a row of agreement_signatures (or the same shape). */
+function signedAgreementPdf(sig){
+  const when = new Date(sig.signed_at);
+  const stamp = when.toISOString().replace("T"," ").slice(0,19) + " UTC";
+  const blocks = [
+    { text:"National Association of Consumer Bankruptcy Attorneys", size:9 },
+    { text:"Speaker Agreement — signed copy", size:17, bold:true, gap:4 },
+    { text:(sig.program_title||"") + (sig.event_date ? " · " + sig.event_date : ""), size:11, gap:4 },
+    { text:"Speaker: " + (sig.speaker_name||"") + (sig.speaker_email ? " <" + sig.speaker_email + ">" : ""), size:10, gap:6 },
+    { text:sig.agreement_text || "", size:9.5, gap:12 },
+    { text:"Exceptions noted by the speaker", size:11, bold:true, gap:12 },
+    { text:(sig.exceptions||"").trim() || "None.", size:10, gap:2 },
+    { text:"Signature", size:11, bold:true, gap:14 },
+    { text:"Signed electronically by typing a full legal name and ticking “I agree”.", size:10, gap:2 },
+    { text:"Full legal name: " + sig.legal_name, size:12, bold:true, gap:4 },
+    { text:"I agree: yes", size:10 },
+    { text:"Signed at: " + stamp, size:10 },
+    { text:"Agreement fingerprint (SHA-256 of the text above as shown to the speaker): " +
+           (sig.agreement_sha256 || sig.sha256 || ""), size:8.5, gap:4 }
+  ];
+  return makePdf(blocks, "Signed by " + sig.legal_name + " · " + stamp);
+}
+
 /* "12:00 – 4:00 p.m.", or "10:00 a.m. – 2:00 p.m." when it crosses noon.
    `shift` is hours added to Pacific: 3 for Eastern. */
 function timeRange(p, shift){
@@ -788,7 +898,7 @@ const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">
 const val = id => (document.getElementById(id)?.value ?? "").trim();
 
 let session=null, programs=[], roster=[], history=[], links={}, uploads={},
-    categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, roleDefaults=[], busy=false;
+    categories=[], progCats={}, spkCats={}, team=[], myRole="staff", myEmail="", ideas=[], ideaCats={}, metrics={}, runSheet={}, progPeople={}, suggestions=[], suggComments={}, bios={}, roleDefaults=[], sigs={}, busy=false;
 let view = { name:"season", tab:"dashboard", id:null, edit:false, editSpeaker:null,
   creating:false, cat:null, speakerId:null, q:"", stype:null, editRoster:false,
   istatus:null, editIdea:null, editStats:false };
@@ -833,7 +943,7 @@ function renderGate(msg, kind) {
 /* ================= data ================= */
 async function loadData() {
   const [pRes, sRes, lRes, uRes, cRes, pcRes, scRes, tRes, iRes, icRes, mRes, ppRes, sgRes,
-         sgcRes, bRes, plRes, dxRes, vRes, rdRes, dtRes, pbRes] = await Promise.all([
+         sgcRes, bRes, plRes, dxRes, vRes, rdRes, dtRes, pbRes, agRes] = await Promise.all([
     sb.from("programs").select(`id, slug, event_date, title, description, note, kind,
       archived, venue, location, store_url, recording_url,
       program_speakers ( id, topic, confirmation, sort_order,
@@ -883,7 +993,10 @@ async function loadData() {
     sb.from("speakers").select("id, is_vendor, vendor_note"),
     sb.from("role_defaults").select("id, role, email, effective_from").order("effective_from"),
     sb.from("deliverable_types").select("item, scope, updated_by, updated_at"),
-    sb.from("program_speakers").select("id, bio_mode, program_bio, program_bio_short, program_bio_at")
+    sb.from("program_speakers").select("id, bio_mode, program_bio, program_bio_short, program_bio_at"),
+    /* 3.4: signatures, newest first, without the stored agreement text. */
+    sb.from("agreement_signatures").select("id, program_speaker_id, legal_name, signed_at, agreement_sha256")
+      .order("signed_at", { ascending:false })
   ]);
   if (pRes.error) throw pRes.error;
   programs = (pRes.data||[]).map(p => ({ ...p,
@@ -897,6 +1010,8 @@ async function loadData() {
   const pb = {};
   (pbRes && !pbRes.error ? (pbRes.data||[]) : []).forEach(r => { pb[r.id] = r; });
   programs.forEach(p => p.program_speakers.forEach(ps => { if (pb[ps.id]) Object.assign(ps, pb[ps.id]); }));
+  sigs = {};
+  (agRes && !agRes.error ? (agRes.data||[]) : []).forEach(r => { if (!sigs[r.program_speaker_id]) sigs[r.program_speaker_id] = r; });
   const dx = {};
   (dxRes && !dxRes.error ? (dxRes.data||[]) : []).forEach(r => { dx[r.id] = r; });
   programs.forEach(p => p.program_speakers.forEach(ps => (ps.deliverables||[]).forEach(d => {
@@ -1404,6 +1519,16 @@ function derive(m){
 }
 
 const kb = n => n >= 1048576 ? (n/1048576).toFixed(1)+" MB" : Math.max(1,Math.round(n/1024))+" KB";
+
+/* The signed agreement, from what was stored when it was signed (3.4). */
+async function downloadSignedPdf(id){
+  toast("Fetching the signed agreement\u2026");
+  const { data, error } = await sb.from("agreement_signatures").select("*").eq("id", id).single();
+  if (error || !data) { toast("Could not fetch that signature", true); return; }
+  saveBlob(new Blob([signedAgreementPdf(data)], { type:"application/pdf" }),
+    nameSlug(data.speaker_name)+"-agreement-signed.pdf");
+  toast("Signed agreement downloaded");
+}
 
 async function downloadUpload(id, fallbackName) {
   toast("Fetching…");
@@ -1997,7 +2122,7 @@ function submissions(ps){
 
   return PACKAGE_ITEMS.map(it => {
     const dl = (ps.deliverables||[]).find(x => x.item === it.id);
-    let at = null, how = "", file = null, text = false;
+    let at = null, how = "", file = null, text = false, sig = null;
 
     const ownBio = ps.bio_mode === "program" &&
       ((ps.program_bio||"").trim() || (ps.program_bio_short||"").trim());
@@ -2016,7 +2141,10 @@ function submissions(ps){
         how = "uploaded in the packet" + (b.headshot_mime ? " \u00b7 "+b.headshot_mime.replace("image/","") : ""); }
       else { file = upOf("headshot"); if (file) { at = file.uploaded_at; how = file.filename; } }
     } else if (it.id === "agreement") {
-      file = upOf("other"); if (file) { at = file.uploaded_at; how = file.filename; }
+      /* 3.4: signed on screen. A file sent the old way is still shown. */
+      const sg = sigs[ps.id];
+      if (sg) { at = sg.signed_at; how = "signed on screen by " + sg.legal_name; text = true; sig = sg; }
+      else { file = upOf("other"); if (file) { at = file.uploaded_at; how = file.filename; } }
     } else {
       file = upOf(it.id); if (file) { at = file.uploaded_at; how = file.filename; }
     }
@@ -2034,7 +2162,7 @@ function submissions(ps){
              reviewed: !!(dl && dl.reviewed), reviewedBy: (dl && dl.reviewed_by) || "",
              notNeeded: !!(dl && dl.not_needed), nnReason: (dl && dl.not_needed_reason) || "",
              nnBy: (dl && dl.not_needed_by) || "",
-             delivId: dl ? dl.id : null, at, how, file, text,
+             delivId: dl ? dl.id : null, at, how, file, text, sig,
              speakerId: sid, name: ps.speakers?.full_name || "" };
   });
 }
@@ -3358,6 +3486,8 @@ function submissionsPanel(p){
                '<button class="mini" data-bio="'+esc(sid)+'" data-which="full" data-ps="'+esc(ps.id)+'">Copy full</button>'+
                '<button class="mini" data-biotxt="'+esc(sid)+'" data-name="'+esc(name)+'" data-ps="'+esc(ps.id)+
                '">Save .txt</button>';
+      } else if (x.sig) {
+        acts = '<button class="mini" data-sigpdf="'+esc(x.sig.id)+'">Download signed PDF</button>';
       } else if (x.file) {
         acts = '<button class="mini" data-dl="'+esc(x.file.id)+'" data-fn="'+esc(x.file.filename)+
                '">Download</button>';
@@ -4395,6 +4525,7 @@ function wire(){
   on("[data-catfilter]","click",el=>{
     view={ ...view, cat: el.getAttribute("data-catfilter") || null }; render(); });
 
+  on("[data-sigpdf]","click",el=>downloadSignedPdf(el.getAttribute("data-sigpdf")));
   on("[data-dl]","click",el=>
     downloadUpload(el.getAttribute("data-dl"), el.getAttribute("data-fn")));
   on("[data-dlshot]","click",el=>

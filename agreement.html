@@ -104,6 +104,17 @@
   /* Printed copy. Only blocks shorter than a page are protected from breaking:
      a tall block told not to break is pushed whole to the next page and leaves
      the rest of the current one blank. */
+  /* signing on screen (3.4) */
+  .sign{border:1px solid var(--rule-strong);border-radius:4px;padding:1rem 1.15rem;margin-top:1.6rem;background:var(--surface)}
+  .sg-label{display:block;font-weight:600;font-size:.9rem;margin:.2rem 0 .3rem}
+  #sg-name{font:inherit;font-size:1.1rem;padding:.55rem .7rem;width:100%;max-width:28rem;
+    border:1px solid var(--rule-strong);border-radius:3px;background:var(--surface-2);color:var(--ink)}
+  .sg-agree{display:flex;gap:.6rem;align-items:flex-start;margin:.9rem 0 .4rem;cursor:pointer;font-size:.95rem}
+  .sg-agree input{width:18px;height:18px;margin:.15rem 0 0;flex:none}
+  .signed-ok{background:var(--accent-soft);border-left:3px solid var(--brand);padding:.7rem .9rem;margin:0 0 1rem;border-radius:0 3px 3px 0}
+  .signed-ok p{margin:0 0 .5rem}
+  textarea.exceptions{font:inherit;width:100%;min-height:5rem;padding:.55rem .7rem;border:1px solid var(--rule-strong);
+    border-radius:3px;background:var(--surface-2);color:var(--ink);resize:vertical}
   @media print{
     :root{
       --ground:#FFF; --surface:#FFF; --surface-2:#FAFAFA;
@@ -177,6 +188,116 @@ function timeRange(p, shift){
   return a.ap === b.ap ? a.t+" – "+b.t+" "+b.ap : a.t+" "+a.ap+" – "+b.t+" "+b.ap;
 }
 
+/* ---- a signed copy as a PDF (3.4) ----
+   A small PDF writer, so no library has to be loaded and nothing leaves the
+   browser: Helvetica, wrapped to the page, paginated, with a footer carrying
+   the page number and the agreement's fingerprint. The same code is in
+   index.html (staff download) and agreement.html (the speaker's copy). */
+const PDF_WIDTHS = [278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,
+  556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,
+  667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,
+  611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,
+  556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+const PDF_WINANSI = { "‘":0x91, "’":0x92, "“":0x93, "”":0x94, "•":0x95,
+  "–":0x96, "—":0x97, "…":0x85, " ":0x20, "™":0x99, "€":0x80 };
+/* One character as a single WinAnsi byte, or "?" when it has none. */
+function pdfByte(ch){
+  if (PDF_WINANSI[ch] !== undefined) return String.fromCharCode(PDF_WINANSI[ch]);
+  const c = ch.charCodeAt(0);
+  if (c >= 32 && c < 127) return ch;
+  if (c >= 0xA1 && c <= 0xFF) return ch;
+  if (ch === "☐") return "[ ]";
+  if (ch === "☑" || ch === "✓") return "[x]";
+  return "?";
+}
+const pdfWidth = (t, size) => Array.from(t).reduce((w, ch) => {
+  const c = ch.charCodeAt(0); return w + (c >= 32 && c <= 126 ? PDF_WIDTHS[c-32] : 556); }, 0) * size / 1000;
+function pdfWrap(text, size, max){
+  const out = [];
+  String(text).split("\n").forEach(par => {
+    if (!par.trim()) { out.push(""); return; }
+    let line = "";
+    par.split(/\s+/).filter(Boolean).forEach(word => {
+      const tryLine = line ? line + " " + word : word;
+      if (pdfWidth(tryLine, size) <= max) { line = tryLine; return; }
+      if (line) out.push(line);
+      while (pdfWidth(word, size) > max) {          /* a word wider than the page */
+        let k = word.length; while (k > 1 && pdfWidth(word.slice(0,k), size) > max) k--;
+        out.push(word.slice(0,k)); word = word.slice(k);
+      }
+      line = word;
+    });
+    out.push(line);
+  });
+  return out;
+}
+/* blocks: [{ text, size, bold, gap }] -> Uint8Array of a complete PDF */
+function makePdf(blocks, footer){
+  const W = 612, Hh = 792, M = 56, maxW = W - 2*M;
+  const pages = [[]]; let y = Hh - M;
+  blocks.forEach(b => {
+    const size = b.size || 10, lead = size * 1.38;
+    y -= (b.gap || 0);
+    pdfWrap(b.text, size, maxW).forEach(line => {
+      if (y - lead < M + 24) { pages.push([]); y = Hh - M; }
+      y -= lead;
+      if (line) pages[pages.length-1].push({ x:M, y, size, bold:!!b.bold, line });
+    });
+  });
+  const esc = t => Array.from(t).map(pdfByte).join("").replace(/\\/g,"\\\\").replace(/\(/g,"\\(").replace(/\)/g,"\\)");
+  const objs = [];                 /* objs[n-1] is object n, as a binary string */
+  objs.push("<< /Type /Catalog /Pages 2 0 R >>");
+  objs.push(null);                 /* the page tree, filled in once the pages exist */
+  objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  const kids = [];
+  pages.forEach((pg, i) => {
+    let content = pg.map(t => "BT /" + (t.bold ? "F2" : "F1") + " " + t.size + " Tf " +
+      t.x.toFixed(2) + " " + t.y.toFixed(2) + " Td (" + esc(t.line) + ") Tj ET").join("\n");
+    const foot = (footer ? footer + "  ·  " : "") + "Page " + (i+1) + " of " + pages.length;
+    content += "\nBT /F1 7.5 Tf " + M + " " + (M - 18) + " Td (" + esc(foot) + ") Tj ET";
+    objs.push("<< /Length " + content.length + " >>\nstream\n" + content + "\nendstream");
+    const contentNo = objs.length;
+    objs.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + W + " " + Hh + "] " +
+      "/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents " + contentNo + " 0 R >>");
+    kids.push(objs.length + " 0 R");
+  });
+  objs[1] = "<< /Type /Pages /Kids [" + kids.join(" ") + "] /Count " + kids.length + " >>";
+  let out = "%PDF-1.4\n%âãÏÓ\n";
+  const offsets = [];
+  objs.forEach((o, i) => { offsets.push(out.length); out += (i+1) + " 0 obj\n" + o + "\nendobj\n"; });
+  const xref = out.length;
+  out += "xref\n0 " + (objs.length+1) + "\n0000000000 65535 f \n" +
+    offsets.map(n => String(n).padStart(10,"0") + " 00000 n \n").join("") +
+    "trailer\n<< /Size " + (objs.length+1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF\n";
+  const bytes = new Uint8Array(out.length);
+  for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 0xFF;
+  return bytes;
+}
+/* The signed copy: who, what, when, the agreement as it was shown, and how
+   it was signed. `sig` is a row of agreement_signatures (or the same shape). */
+function signedAgreementPdf(sig){
+  const when = new Date(sig.signed_at);
+  const stamp = when.toISOString().replace("T"," ").slice(0,19) + " UTC";
+  const blocks = [
+    { text:"National Association of Consumer Bankruptcy Attorneys", size:9 },
+    { text:"Speaker Agreement — signed copy", size:17, bold:true, gap:4 },
+    { text:(sig.program_title||"") + (sig.event_date ? " · " + sig.event_date : ""), size:11, gap:4 },
+    { text:"Speaker: " + (sig.speaker_name||"") + (sig.speaker_email ? " <" + sig.speaker_email + ">" : ""), size:10, gap:6 },
+    { text:sig.agreement_text || "", size:9.5, gap:12 },
+    { text:"Exceptions noted by the speaker", size:11, bold:true, gap:12 },
+    { text:(sig.exceptions||"").trim() || "None.", size:10, gap:2 },
+    { text:"Signature", size:11, bold:true, gap:14 },
+    { text:"Signed electronically by typing a full legal name and ticking “I agree”.", size:10, gap:2 },
+    { text:"Full legal name: " + sig.legal_name, size:12, bold:true, gap:4 },
+    { text:"I agree: yes", size:10 },
+    { text:"Signed at: " + stamp, size:10 },
+    { text:"Agreement fingerprint (SHA-256 of the text above as shown to the speaker): " +
+           (sig.agreement_sha256 || sig.sha256 || ""), size:8.5, gap:4 }
+  ];
+  return makePdf(blocks, "Signed by " + sig.legal_name + " · " + stamp);
+}
+
 const app = document.getElementById("app");
 const brand = () => '<span class="logo-plate"><img src="assets/nacba-logo.png" ' +
   'alt="National Association of Consumer Bankruptcy Attorneys" width="190" height="33"></span>';
@@ -244,13 +365,78 @@ function vendorProgramTerms() {
     "</div></section>";
 }
 
+
+const FMT_SIGNED = new Intl.DateTimeFormat("en-US",
+  { month:"long", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit", timeZoneName:"short" });
+
+/* The agreement as plain text: what the speaker signs, what is stored with
+   the signature, and what the PDF prints. Built from the same HTML that is
+   on the screen, so the two cannot differ. */
+function htmlToText(h){
+  return String(h)
+    .replace(/<li[^>]*>/g, "\u2022 ").replace(/<\/li>/g, "\n")
+    .replace(/<\/(h1|h2|h3|p|ul|dl|section|div)>/g, "\n\n").replace(/<br\s*\/?>/g, "\n")
+    .replace(/<\/dt>/g, ": ").replace(/<\/dd>/g, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#39;/g,"'")
+    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function agreementText(d, termsHtml, guidelinesHtml){
+  const s = d.speaker || {}, p = d.program || {};
+  const head = ["NACBA Speaker Agreement", "",
+    "Speaker: " + (s.full_name || ""), "Email: " + (s.email || ""),
+    "Event: " + (p.title || ""),
+    "Date: " + FMT_FULL.format(parseISO(p.event_date)) + " · " + timeRange(p) + " Pacific",
+    "Length: " + lengthLabel(minutesOf(p)), "Format: Live webinar, recorded"]
+    .concat(d.topic ? ["Your topic: " + d.topic] : []).join("\n");
+  return head + "\n\n" + htmlToText(termsHtml) + "\n\n" + htmlToText(guidelinesHtml);
+}
+
+let lastText = "", signAgain = false;
+function wireSign(d){
+  document.getElementById("sg-again")?.addEventListener("click", () => { signAgain = true; render(d); });
+  document.getElementById("sg-pdf")?.addEventListener("click", () => {
+    const sg = d.signature; if (!sg) return;
+    const bytes = signedAgreementPdf({ ...sg, agreement_text: sg.agreement_text || lastText,
+      program_title: d.program.title, event_date: d.program.event_date,
+      speaker_name: d.speaker.full_name, speaker_email: d.speaker.email });
+    const url = URL.createObjectURL(new Blob([bytes], { type:"application/pdf" }));
+    const a = document.createElement("a");
+    a.href = url; a.download = "NACBA-speaker-agreement-signed.pdf";
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  });
+  const go = document.getElementById("sg-go");
+  go?.addEventListener("click", async () => {
+    const msg = document.getElementById("sg-msg");
+    const say = (t, cls) => { msg.textContent = t; msg.className = "save-msg " + (cls || ""); };
+    const name = (document.getElementById("sg-name").value || "").trim().replace(/\s+/g, " ");
+    const agree = !!document.getElementById("sg-agree").checked;
+    if (name.length < 2) { say("Type your full legal name to sign.", "err"); return; }
+    if (!agree) { say("Tick \u201cI agree\u201d to sign.", "err"); return; }
+    go.disabled = true; say("Signing\u2026");
+    try {
+      const { data: r, error } = await sb.rpc("speaker_sign_agreement", {
+        tok, p_legal_name: name, p_agree: agree,
+        p_exceptions: (document.getElementById("sg-exc")?.value || "").trim(),
+        p_text: lastText, p_user_agent: (navigator.userAgent || "").slice(0, 300) });
+      if (error || !r?.ok) { say(r?.error || "That didn't sign. Please try again.", "err"); go.disabled = false; return; }
+      d.signature = { legal_name: r.legal_name, signed_at: r.signed_at, sha256: r.sha256,
+                      exceptions: (document.getElementById("sg-exc")?.value || "").trim(), agreement_text: lastText };
+      signAgain = false;
+      render(d);
+      document.getElementById("sign")?.scrollIntoView({ behavior:"smooth", block:"start" });
+    } catch (e) { say("That didn't sign. Please try again.", "err"); go.disabled = false; }
+  });
+}
+
 function render(d) {
   const s = d.speaker || {}, p = d.program || {};
   const ev = parseISO(p.event_date);
   const due14 = addDays(ev, -14), due7 = addDays(ev, -7);
   const isVendor = (p.kind === 'vendor');
 
-  app.innerHTML =
+  const topHtml =
     "<header>" + brand() +
     '<p class="eyebrow">Education Committee</p>' +
     "<h1>Speaker Agreement</h1>" +
@@ -273,7 +459,7 @@ function render(d) {
         esc(s.pronunciation || "") + '" placeholder="e.g. KAT-rin duh-LUCA"></dd>' +
     "</dl>" +
     '<p class="fill-note">These go on your record at NACBA, so they carry across to your ' +
-    "biography and your introduction. Save before you print.</p>" +
+    "biography and your introduction. Save before you sign.</p>" +
     '<div class="fill-actions"><button class="btn" id="save-details">Save my details</button>' +
     '<p class="save-msg" id="save-msg"></p></div></div>' +
 
@@ -285,6 +471,11 @@ function render(d) {
       (d.topic ? "<dt>Your topic</dt><dd>" + esc(d.topic) + "</dd>" : "") +
     "</dl></div>" +
 
+    "";
+
+  /* The agreement's own words, exactly as before, in three parts so the
+     same text is both shown and signed (3.4). */
+  const termsHtml =
     "<section><h2>Speaker Consent</h2>" +
     "<p>By signing this form, I acknowledge that I have read and agreed to the following, " +
     "including the sections on vendors and on respectful participation below:</p><ul>" +
@@ -348,23 +539,16 @@ function render(d) {
     "<li>Consumer bankruptcy clients are people in financial distress. I will speak about " +
     "debtors in terms that do not stigmatize them for seeking relief the law provides.</li>" +
     "<li>If a concern is raised about my conduct or content, I will engage with NACBA in " +
-    "good faith to address it.</li></ul></section>" +
-
+    "good faith to address it.</li></ul></section>";
+  const exceptionsHtml =
     "<section><h2>Exceptions noted by the speaker</h2>" +
     "<p>If any material is not your own or carries restrictions, or if you have a vendor " +
     "relationship to disclose under the section above, describe it here. If none, write " +
     "“none.”</p>" +
-    '<div class="exceptions"><p class="hint">Write here, or leave blank and note “none” when ' +
-    "you sign.</p></div></section>" +
-
-    '<section class="sig"><div class="sig-block">' +
-      '<p class="sig-pre">' + esc(s.full_name || "") + "</p>" +
-      '<div class="sig-line"></div><p class="sig-label">Signature</p></div>' +
-      '<div class="sig-block"><div class="sig-line"></div>' +
-      '<p class="sig-label">Printed name</p></div>' +
-      '<div class="sig-block"><div class="sig-line"></div>' +
-      '<p class="sig-label">Date</p></div></section>' +
-
+    '<textarea id="sg-exc" class="exceptions" aria-label="Exceptions noted by the speaker" ' +
+    'placeholder="Write here, or leave blank and note “none” when you sign.">' +
+    esc((d.signature && d.signature.exceptions) || "") + "</textarea></section>";
+  const guidelinesHtml =
     "<section><h2>Guidelines for Materials</h2>" +
     "<p>NACBA's objective is to engage reputable and experienced speakers, and for materials " +
     "to maintain a high standard of content, value, and professionalism throughout all " +
@@ -386,16 +570,33 @@ function render(d) {
     "permission to reprint. The author or organization may require that a “permission " +
     "granted to reprint” statement be added.</li>" +
     "<li>All submissions are reviewed by NACBA's education chairs for content and style, and " +
-    "may be returned for additional work if needed.</li></ul></section>" +
+    "may be returned for additional work if needed.</li></ul></section>";
 
-    '<div class="actions"><button class="btn primary" id="print">Save or print to sign</button>' +
-    '<span class="hint">Sign it, then upload it from your packet page.</span></div>' +
+  /* 3.4: signing on screen replaces print, sign, scan and upload. */
+  const sg = d.signature;
+  const signHtml = '<section class="sign" id="sign"><h2>Sign the agreement</h2>' +
+    (sg ? '<div class="signed-ok" role="status"><p><b>Signed</b> by ' + esc(sg.legal_name) + " on " +
+        esc(FMT_SIGNED.format(new Date(sg.signed_at))) + ".</p>" +
+        '<div class="fill-actions"><button class="btn primary" id="sg-pdf">Download your signed copy (PDF)</button>' +
+        '<button class="btn" id="sg-again">Sign again</button></div></div>' : "") +
+    '<div id="sg-form"' + (sg && !signAgain ? " hidden" : "") + ">" +
+    '<label class="sg-label" for="sg-name">Your full legal name</label>' +
+    '<input id="sg-name" type="text" autocomplete="name" spellcheck="false" placeholder="As you would sign it">' +
+    '<label class="sg-agree"><input type="checkbox" id="sg-agree"> <span><b>I agree</b> to this Speaker Agreement, ' +
+    "including the sections on vendors and on respectful participation.</span></label>" +
+    '<p class="hint">Typing your name and ticking the box is your signature. The date and time are recorded ' +
+    "when you press Sign, and you can download a signed copy straight away.</p>" +
+    '<div class="fill-actions"><button class="btn primary" id="sg-go">Sign</button>' +
+    '<p class="save-msg" id="sg-msg" role="status"></p></div></div></section>';
 
+  lastText = agreementText(d, termsHtml, guidelinesHtml);
+
+  app.innerHTML = topHtml + termsHtml + exceptionsHtml + guidelinesHtml + signHtml +
     "<footer>National Association of Consumer Bankruptcy Attorneys<br>" +
     "4315 50th Street NW, Suite 100 PMB 7167, Washington, DC 20016<br>" +
     '<a href="mailto:admin@nacba.com">admin@nacba.com</a> · (800) 499-9040</footer>';
 
-  document.getElementById("print")?.addEventListener("click", () => window.print());
+  wireSign(d);
 
   const saveBtn = document.getElementById("save-details");
   saveBtn?.addEventListener("click", async () => {
